@@ -132,7 +132,7 @@ async function main() {
     }
 
     console.log(`\nProcessing Goal [${goal.goal_code}] (ID: ${goal.goal_id}): ${goal.title}`);
-    
+
     // Existing contents for this goal
     const existing = goal.contents || [];
     const contentsMap = new Map(); // title -> content
@@ -205,24 +205,12 @@ async function main() {
     skipDuplicates: true,
   });
 
-  // Update class_theme_goals for Class 7 & Theme
-  console.log(`Updating class_theme_goals for Class 7 and Theme ${targetThemeId}...`);
-  await prisma.classThemeGoal.deleteMany({
-    where: { class_id: 7n, theme_id: targetThemeId },
-  });
-
-  await prisma.classThemeGoal.createMany({
-    data: Array.from(allocatedGoalIdsForTheme171).map((gId) => ({
-      class_id: 7n,
-      theme_id: targetThemeId,
-      goal_id: gId,
-    })),
-    skipDuplicates: true,
-  });
-
-  console.log(`\nDone! Total allocated contents in Theme 171: ${allocatedContentIdsForTheme171.length}`);
+  console.log(
+    `\nDone! Total allocated contents in Theme 171: ${allocatedContentIdsForTheme171.length}`,
+  );
   console.log(`Total allocated goals in Theme 171: ${allocatedGoalIdsForTheme171.size}`);
 }
 
-main().catch(console.error).finally(() => prisma.$disconnect());
-
+main()
+  .catch(console.error)
+  .finally(() => prisma.$disconnect());

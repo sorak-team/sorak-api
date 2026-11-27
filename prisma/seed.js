@@ -97,7 +97,6 @@ async function seed() {
     },
   });
 
-
   await prisma.teacher.upsert({
     where: { citizen_id: '079185001111' },
     update: {
@@ -743,7 +742,16 @@ async function seed() {
     const pastStudents = await prisma.student.findMany({
       where: {
         student_code: {
-          in: ['HS26001', 'HS26002', 'HS26003', 'HS26004', 'HS26005', 'HS26006', 'HS26007', 'HS26008'],
+          in: [
+            'HS26001',
+            'HS26002',
+            'HS26003',
+            'HS26004',
+            'HS26005',
+            'HS26006',
+            'HS26007',
+            'HS26008',
+          ],
         },
       },
     });

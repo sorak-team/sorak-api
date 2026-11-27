@@ -19,29 +19,89 @@ async function main() {
 
   // Khối Nhà Trẻ themes
   const nhaTreThemes = [
-    { name: 'Bé và các bạn mới', start_date: new Date('2026-09-07'), end_date: new Date('2026-09-27') },
-    { name: 'Đồ chơi yêu thích của bé', start_date: new Date('2026-09-28'), end_date: new Date('2026-10-25') },
-    { name: 'Những con vật nuôi đáng yêu', start_date: new Date('2026-10-26'), end_date: new Date('2026-11-22') },
-    { name: 'Cây xanh và hoa đẹp quanh bé', start_date: new Date('2026-11-23'), end_date: new Date('2026-12-20') },
-    { name: 'Bé đón Tết và mùa xuân', start_date: new Date('2026-12-21'), end_date: new Date('2027-01-17') },
+    {
+      name: 'Bé và các bạn mới',
+      start_date: new Date('2026-09-07'),
+      end_date: new Date('2026-09-27'),
+    },
+    {
+      name: 'Đồ chơi yêu thích của bé',
+      start_date: new Date('2026-09-28'),
+      end_date: new Date('2026-10-25'),
+    },
+    {
+      name: 'Những con vật nuôi đáng yêu',
+      start_date: new Date('2026-10-26'),
+      end_date: new Date('2026-11-22'),
+    },
+    {
+      name: 'Cây xanh và hoa đẹp quanh bé',
+      start_date: new Date('2026-11-23'),
+      end_date: new Date('2026-12-20'),
+    },
+    {
+      name: 'Bé đón Tết và mùa xuân',
+      start_date: new Date('2026-12-21'),
+      end_date: new Date('2027-01-17'),
+    },
   ];
 
   // Khối Chồi themes
   const choiThemes = [
-    { name: 'Trường mầm non thân yêu', start_date: new Date('2026-09-07'), end_date: new Date('2026-09-27') },
-    { name: 'Bản thân bé tự tin', start_date: new Date('2026-09-28'), end_date: new Date('2026-10-25') },
-    { name: 'Gia đình ấm áp của bé', start_date: new Date('2026-10-26'), end_date: new Date('2026-11-22') },
-    { name: 'Những nghề quen thuộc', start_date: new Date('2026-11-23'), end_date: new Date('2026-12-20') },
-    { name: 'Thế giới động vật đa dạng', start_date: new Date('2026-12-21'), end_date: new Date('2027-01-17') },
+    {
+      name: 'Trường mầm non thân yêu',
+      start_date: new Date('2026-09-07'),
+      end_date: new Date('2026-09-27'),
+    },
+    {
+      name: 'Bản thân bé tự tin',
+      start_date: new Date('2026-09-28'),
+      end_date: new Date('2026-10-25'),
+    },
+    {
+      name: 'Gia đình ấm áp của bé',
+      start_date: new Date('2026-10-26'),
+      end_date: new Date('2026-11-22'),
+    },
+    {
+      name: 'Những nghề quen thuộc',
+      start_date: new Date('2026-11-23'),
+      end_date: new Date('2026-12-20'),
+    },
+    {
+      name: 'Thế giới động vật đa dạng',
+      start_date: new Date('2026-12-21'),
+      end_date: new Date('2027-01-17'),
+    },
   ];
 
   // Khối Lá themes
   const laThemes = [
-    { name: 'Trường mầm non - Năm học mới', start_date: new Date('2026-09-07'), end_date: new Date('2026-09-27') },
-    { name: 'Tôi là ai - Bạn là ai', start_date: new Date('2026-09-28'), end_date: new Date('2026-10-25') },
-    { name: 'Gia đình và người thân yêu', start_date: new Date('2026-10-26'), end_date: new Date('2026-11-22') },
-    { name: 'Nghề nghiệp trong tương lai', start_date: new Date('2026-11-23'), end_date: new Date('2026-12-20') },
-    { name: 'Thế giới thực vật & Mùa xuân', start_date: new Date('2026-12-21'), end_date: new Date('2027-01-17') },
+    {
+      name: 'Trường mầm non - Năm học mới',
+      start_date: new Date('2026-09-07'),
+      end_date: new Date('2026-09-27'),
+    },
+    {
+      name: 'Tôi là ai - Bạn là ai',
+      start_date: new Date('2026-09-28'),
+      end_date: new Date('2026-10-25'),
+    },
+    {
+      name: 'Gia đình và người thân yêu',
+      start_date: new Date('2026-10-26'),
+      end_date: new Date('2026-11-22'),
+    },
+    {
+      name: 'Nghề nghiệp trong tương lai',
+      start_date: new Date('2026-11-23'),
+      end_date: new Date('2026-12-20'),
+    },
+    {
+      name: 'Thế giới thực vật & Mùa xuân',
+      start_date: new Date('2026-12-21'),
+      end_date: new Date('2027-01-17'),
+    },
   ];
 
   async function syncThemes(ageGroup, list) {
@@ -86,7 +146,9 @@ async function main() {
     where: { school_year_id: schoolYearId, deleted_at: null },
   });
 
-  console.log(`Found ${classes.length} classes and ${allThemes.length} themes in school year 2026-2027.`);
+  console.log(
+    `Found ${classes.length} classes and ${allThemes.length} themes in school year 2026-2027.`,
+  );
 
   // Create or update realistic plans for each class and its age group themes
   for (const cls of classes) {
@@ -107,7 +169,8 @@ async function main() {
         status = 'USED';
         submittedAt = new Date('2026-08-28T09:00:00Z');
         reviewedAt = new Date('2026-08-30T14:30:00Z');
-        reviewNote = 'Kế hoạch chi tiết, mục tiêu phát triển toàn diện, phân bổ thời khóa biểu hợp lý.';
+        reviewNote =
+          'Kế hoạch chi tiết, mục tiêu phát triển toàn diện, phân bổ thời khóa biểu hợp lý.';
       }
       // Index 1 (Tháng 10): 4 PENDING_APPROVAL, 2 USED, 2 REJECTED
       else if (index === 1) {
@@ -121,12 +184,14 @@ async function main() {
           status = 'REJECTED';
           submittedAt = new Date('2026-09-23T11:00:00Z');
           reviewedAt = new Date('2026-09-25T16:00:00Z');
-          rejectionReason = 'Phân bổ mục tiêu nhánh 2 còn thiếu nội dung giáo dục dinh dưỡng và vệ sinh cá nhân, cần bổ sung trước ngày 28/09.';
+          rejectionReason =
+            'Phân bổ mục tiêu nhánh 2 còn thiếu nội dung giáo dục dinh dưỡng và vệ sinh cá nhân, cần bổ sung trước ngày 28/09.';
         } else if (cls.name.includes('1') && cls.age_group === 'MAM') {
           status = 'REJECTED';
           submittedAt = new Date('2026-09-24T09:00:00Z');
           reviewedAt = new Date('2026-09-25T14:00:00Z');
-          rejectionReason = 'Thời khóa biểu tuần 3 phân bổ hoạt động tạo hình quá nặng, đề nghị điều chỉnh sang rèn kỹ năng xã hội.';
+          rejectionReason =
+            'Thời khóa biểu tuần 3 phân bổ hoạt động tạo hình quá nặng, đề nghị điều chỉnh sang rèn kỹ năng xã hội.';
         } else {
           status = 'USED';
           submittedAt = new Date('2026-09-22T08:30:00Z');
@@ -165,9 +230,9 @@ async function main() {
           data: {
             status,
             submitted_at: submittedAt,
-            submitted_by: submittedAt ? (gvAccount?.account_id || null) : null,
+            submitted_by: submittedAt ? gvAccount?.account_id || null : null,
             reviewed_at: reviewedAt,
-            reviewed_by: reviewedAt ? (bghAccount?.account_id || null) : null,
+            reviewed_by: reviewedAt ? bghAccount?.account_id || null : null,
             review_note: reviewNote,
             rejection_reason: rejectionReason,
           },
@@ -179,9 +244,9 @@ async function main() {
             theme_id: theme.theme_id,
             status,
             submitted_at: submittedAt,
-            submitted_by: submittedAt ? (gvAccount?.account_id || null) : null,
+            submitted_by: submittedAt ? gvAccount?.account_id || null : null,
             reviewed_at: reviewedAt,
-            reviewed_by: reviewedAt ? (bghAccount?.account_id || null) : null,
+            reviewed_by: reviewedAt ? bghAccount?.account_id || null : null,
             review_note: reviewNote,
             rejection_reason: rejectionReason,
           },

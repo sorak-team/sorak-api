@@ -51,7 +51,6 @@ function generateSummary(route) {
   if (p === '/auth/logout') return 'Đăng xuất khỏi hệ thống';
   if (p === '/auth/refresh') return 'Làm mới Access Token';
   if (p === '/auth/me') return 'Lấy thông tin tài khoản hiện tại';
-  if (p === '/auth/mobile-challenge') return 'Trang HTML xác thực Cloudflare Turnstile cho Mobile WebView';
   if (p === '/auth/verify-2fa') return 'Xác thực mã 2FA (TOTP)';
   if (p === '/auth/forgot-password') return 'Yêu cầu đặt lại mật khẩu qua Email';
   if (p === '/auth/verify-otp') return 'Xác thực mã OTP khôi phục mật khẩu';
@@ -60,9 +59,12 @@ function generateSummary(route) {
   if (p === '/auth/2fa/request-enable') return 'Yêu cầu kích hoạt bảo mật 2FA (QR Code)';
   if (p === '/auth/2fa/confirm-enable') return 'Xác nhận kích hoạt 2FA';
   if (p === '/auth/2fa/disable') return 'Tắt xác thực 2FA';
-  if (p === '/auth/sessions' && method === 'GET') return 'Danh sách các phiên làm việc đang hoạt động';
-  if (p === '/auth/sessions/others' && method === 'DELETE') return 'Đăng xuất khỏi tất cả các thiết bị khác';
-  if (p === '/auth/sessions/:sessionId' && method === 'DELETE') return 'Thu hồi một phiên làm việc cụ thể';
+  if (p === '/auth/sessions' && method === 'GET')
+    return 'Danh sách các phiên làm việc đang hoạt động';
+  if (p === '/auth/sessions/others' && method === 'DELETE')
+    return 'Đăng xuất khỏi tất cả các thiết bị khác';
+  if (p === '/auth/sessions/:sessionId' && method === 'DELETE')
+    return 'Thu hồi một phiên làm việc cụ thể';
   if (p === '/auth/sessions' && method === 'DELETE') return 'Đăng xuất khỏi tất cả các thiết bị';
 
   // Accounts
@@ -71,7 +73,8 @@ function generateSummary(route) {
   if (p === '/accounts/:id' && method === 'GET') return 'Chi tiết tài khoản';
   if (p === '/accounts/:id' && method === 'PATCH') return 'Cập nhật thông tin tài khoản';
   if (p === '/accounts/:id/status' && method === 'PATCH') return 'Khóa hoặc mở khóa tài khoản';
-  if (p === '/accounts/:id/reset-password' && method === 'POST') return 'BGH đặt lại mật khẩu cho tài khoản';
+  if (p === '/accounts/:id/reset-password' && method === 'POST')
+    return 'BGH đặt lại mật khẩu cho tài khoản';
   if (p === '/accounts/:id' && method === 'DELETE') return 'Xóa tài khoản người dùng';
 
   // Students
@@ -82,9 +85,12 @@ function generateSummary(route) {
   if (p === '/students/:id' && method === 'DELETE') return 'Xóa hồ sơ học sinh';
   if (p === '/students/:id/enroll' && method === 'POST') return 'Xếp lớp cho học sinh';
   if (p === '/students/:id/transfer' && method === 'POST') return 'Chuyển lớp học sinh';
-  if (p === '/students/:id/parents' && method === 'POST') return 'Thêm phụ huynh / người giám hộ cho học sinh';
-  if (p === '/students/:id/parents/:parentId' && method === 'PATCH') return 'Cập nhật thông tin phụ huynh';
-  if (p === '/students/:id/parents/:parentId' && method === 'DELETE') return 'Xóa liên kết phụ huynh của học sinh';
+  if (p === '/students/:id/parents' && method === 'POST')
+    return 'Thêm phụ huynh / người giám hộ cho học sinh';
+  if (p === '/students/:id/parents/:parentId' && method === 'PATCH')
+    return 'Cập nhật thông tin phụ huynh';
+  if (p === '/students/:id/parents/:parentId' && method === 'DELETE')
+    return 'Xóa liên kết phụ huynh của học sinh';
 
   // Classes
   if (p === '/classes' && method === 'GET') return 'Danh sách lớp học';
@@ -92,79 +98,128 @@ function generateSummary(route) {
   if (p === '/classes/:id' && method === 'GET') return 'Chi tiết lớp học';
   if (p === '/classes/:id' && method === 'PATCH') return 'Cập nhật thông tin lớp học';
   if (p === '/classes/:id' && method === 'DELETE') return 'Xóa lớp học';
-  if (p === '/classes/:id/teachers' && method === 'GET') return 'Danh sách giáo viên phân công phụ trách lớp';
+  if (p === '/classes/:id/teachers' && method === 'GET')
+    return 'Danh sách giáo viên phân công phụ trách lớp';
   if (p === '/classes/:id/teachers' && method === 'POST') return 'Phân công giáo viên vào lớp';
-  if (p === '/classes/:id/teachers/:teacherId/role' && method === 'PATCH') return 'Cập nhật vai trò giáo viên (Chủ nhiệm/Phó chủ nhiệm)';
-  if (p === '/classes/:id/teachers/:teacherId' && method === 'DELETE') return 'Rút phân công giáo viên khỏi lớp';
-  if (p === '/classes/:id/students' && method === 'GET') return 'Danh sách học sinh hiện tại của lớp';
+  if (p === '/classes/:id/teachers/:teacherId/role' && method === 'PATCH')
+    return 'Cập nhật vai trò giáo viên (Chủ nhiệm/Phó chủ nhiệm)';
+  if (p === '/classes/:id/teachers/:teacherId' && method === 'DELETE')
+    return 'Rút phân công giáo viên khỏi lớp';
+  if (p === '/classes/:id/students' && method === 'GET')
+    return 'Danh sách học sinh hiện tại của lớp';
   if (p === '/classes/:id/students' && method === 'POST') return 'Phân bổ học sinh vào lớp';
   if (p === '/classes/:id/students' && method === 'DELETE') return 'Gỡ bỏ nhiều học sinh khỏi lớp';
-  if (p === '/classes/:id/students/:studentId' && method === 'DELETE') return 'Rút một học sinh khỏi lớp';
-  if (p === '/classes/:id/students/:studentId/graduate' && method === 'POST') return 'Xét tốt nghiệp/hoàn thành khóa học cho học sinh';
-  if (p === '/classes/:id/student-pool' && method === 'GET') return 'Danh sách học sinh chờ xếp lớp (Student Pool)';
-  if (p === '/classes/:id/student-report' && method === 'GET') return 'Báo cáo tổng hợp tình hình học sinh trong lớp';
-  if (p === '/classes/:id/daily-report' && method === 'GET') return 'Xem sổ theo dõi nhật ký hàng ngày của lớp';
-  if (p === '/classes/:id/daily-report/student' && method === 'PUT') return 'Cập nhật nhật ký ngày cho một học sinh';
-  if (p === '/classes/:id/daily-report/batch' && method === 'POST') return 'Lưu nhật ký ngày hàng loạt cho cả lớp';
-  if (p === '/classes/:id/history-sources' && method === 'GET') return 'Lấy danh sách lớp nguồn trong lịch sử';
-  if (p === '/classes/:id/history-students' && method === 'GET') return 'Lấy danh sách học sinh từ niên khóa trước';
-  if (p === '/classes/:id/import-students' && method === 'POST') return 'Chuyển học sinh từ lớp cũ sang lớp mới';
-  if (p === '/classes/:id/transfers' && method === 'GET') return 'Danh sách yêu cầu chuyển lớp của lớp học';
-  if (p === '/classes/:id/transfers' && method === 'POST') return 'Tạo yêu cầu chuyển lớp cho học sinh';
-  if (p === '/classes/:id/transfers/:transferId' && method === 'PATCH') return 'Phê duyệt chuyển lớp';
-  if (p === '/classes/:id/transfers/:transferId/reject' && method === 'PATCH') return 'Từ chối yêu cầu chuyển lớp';
-  if (p === '/classes/:id/transfers/:transferId/cancel' && method === 'PATCH') return 'Hủy yêu cầu chuyển lớp';
-  if (p === '/classes/:id/export-data' && method === 'GET') return 'Xuất dữ liệu danh sách học sinh lớp (Excel format)';
-  if (p === '/classes/transfers/all' && method === 'GET') return 'Toàn bộ yêu cầu chuyển lớp trong trường (BGH)';
-  if (p === '/classes/transfers/:transferId' && method === 'GET') return 'Chi tiết đơn xin chuyển lớp';
-  if (p === '/classes/transfers' && method === 'POST') return 'BGH tạo yêu cầu điều chuyển học sinh';
-  if (p === '/classes/transfers/:transferId' && method === 'PATCH') return 'Cập nhật trạng thái đơn chuyển lớp';
-  if (p === '/classes/transfers/:transferId/reject' && method === 'PATCH') return 'BGH từ chối đơn chuyển lớp';
-  if (p === '/classes/transfers/:transferId/cancel' && method === 'PATCH') return 'Hủy đơn chuyển lớp';
+  if (p === '/classes/:id/students/:studentId' && method === 'DELETE')
+    return 'Rút một học sinh khỏi lớp';
+  if (p === '/classes/:id/students/:studentId/graduate' && method === 'POST')
+    return 'Xét tốt nghiệp/hoàn thành khóa học cho học sinh';
+  if (p === '/classes/:id/student-pool' && method === 'GET')
+    return 'Danh sách học sinh chờ xếp lớp (Student Pool)';
+  if (p === '/classes/:id/student-report' && method === 'GET')
+    return 'Báo cáo tổng hợp tình hình học sinh trong lớp';
+  if (p === '/classes/:id/daily-report' && method === 'GET')
+    return 'Xem sổ theo dõi nhật ký hàng ngày của lớp';
+  if (p === '/classes/:id/daily-report/student' && method === 'PUT')
+    return 'Cập nhật nhật ký ngày cho một học sinh';
+  if (p === '/classes/:id/daily-report/batch' && method === 'POST')
+    return 'Lưu nhật ký ngày hàng loạt cho cả lớp';
+  if (p === '/classes/:id/history-sources' && method === 'GET')
+    return 'Lấy danh sách lớp nguồn trong lịch sử';
+  if (p === '/classes/:id/history-students' && method === 'GET')
+    return 'Lấy danh sách học sinh từ niên khóa trước';
+  if (p === '/classes/:id/import-students' && method === 'POST')
+    return 'Chuyển học sinh từ lớp cũ sang lớp mới';
+  if (p === '/classes/:id/transfers' && method === 'GET')
+    return 'Danh sách yêu cầu chuyển lớp của lớp học';
+  if (p === '/classes/:id/transfers' && method === 'POST')
+    return 'Tạo yêu cầu chuyển lớp cho học sinh';
+  if (p === '/classes/:id/transfers/:transferId' && method === 'PATCH')
+    return 'Phê duyệt chuyển lớp';
+  if (p === '/classes/:id/transfers/:transferId/reject' && method === 'PATCH')
+    return 'Từ chối yêu cầu chuyển lớp';
+  if (p === '/classes/:id/transfers/:transferId/cancel' && method === 'PATCH')
+    return 'Hủy yêu cầu chuyển lớp';
+  if (p === '/classes/:id/export-data' && method === 'GET')
+    return 'Xuất dữ liệu danh sách học sinh lớp (Excel format)';
+  if (p === '/classes/transfers/all' && method === 'GET')
+    return 'Toàn bộ yêu cầu chuyển lớp trong trường (BGH)';
+  if (p === '/classes/transfers/:transferId' && method === 'GET')
+    return 'Chi tiết đơn xin chuyển lớp';
+  if (p === '/classes/transfers' && method === 'POST')
+    return 'BGH tạo yêu cầu điều chuyển học sinh';
+  if (p === '/classes/transfers/:transferId' && method === 'PATCH')
+    return 'Cập nhật trạng thái đơn chuyển lớp';
+  if (p === '/classes/transfers/:transferId/reject' && method === 'PATCH')
+    return 'BGH từ chối đơn chuyển lớp';
+  if (p === '/classes/transfers/:transferId/cancel' && method === 'PATCH')
+    return 'Hủy đơn chuyển lớp';
 
   // Attendance
-  if (p === '/attendance/classes/:classId/timetable') return 'Lấy lịch điểm danh & thời khóa biểu lớp';
-  if (p === '/attendance/classes/:classId/records' && method === 'POST') return 'Lưu dữ liệu điểm danh đến lớp';
-  if (p === '/attendance/classes/:classId/records' && method === 'DELETE') return 'Hủy / xóa dữ liệu điểm danh';
-  if (p === '/attendance/classes/:classId/dismissal' && method === 'GET') return 'Danh sách đón trẻ và trả trẻ buổi chiều';
-  if (p === '/attendance/classes/:classId/dismissal' && method === 'POST') return 'Ghi nhận trả trẻ (kèm ảnh/người đón)';
-  if (p === '/attendance/classes/:classId/dismissal' && method === 'DELETE') return 'Hủy xác nhận trả trẻ';
-  if (p === '/attendance/classes/:classId/dismissal/:studentId' && method === 'DELETE') return 'Hủy xác nhận trả trẻ cho 1 học sinh';
-  if (p === '/attendance/classes/:classId/authorizations' && method === 'GET') return 'Danh sách ủy quyền đưa đón trẻ';
-  if (p === '/attendance/classes/:classId/authorizations' && method === 'POST') return 'Tạo giấy ủy quyền người đón mới';
-  if (p.includes('/authorizations/') && p.endsWith('/approve')) return 'Phê duyệt giấy ủy quyền đưa đón';
-  if (p.includes('/authorizations/') && p.endsWith('/reject')) return 'Từ chối giấy ủy quyền đưa đón';
+  if (p === '/attendance/classes/:classId/timetable')
+    return 'Lấy lịch điểm danh & thời khóa biểu lớp';
+  if (p === '/attendance/classes/:classId/records' && method === 'POST')
+    return 'Lưu dữ liệu điểm danh đến lớp';
+  if (p === '/attendance/classes/:classId/records' && method === 'DELETE')
+    return 'Hủy / xóa dữ liệu điểm danh';
+  if (p === '/attendance/classes/:classId/dismissal' && method === 'GET')
+    return 'Danh sách đón trẻ và trả trẻ buổi chiều';
+  if (p === '/attendance/classes/:classId/dismissal' && method === 'POST')
+    return 'Ghi nhận trả trẻ (kèm ảnh/người đón)';
+  if (p === '/attendance/classes/:classId/dismissal' && method === 'DELETE')
+    return 'Hủy xác nhận trả trẻ';
+  if (p === '/attendance/classes/:classId/dismissal/:studentId' && method === 'DELETE')
+    return 'Hủy xác nhận trả trẻ cho 1 học sinh';
+  if (p === '/attendance/classes/:classId/authorizations' && method === 'GET')
+    return 'Danh sách ủy quyền đưa đón trẻ';
+  if (p === '/attendance/classes/:classId/authorizations' && method === 'POST')
+    return 'Tạo giấy ủy quyền người đón mới';
+  if (p.includes('/authorizations/') && p.endsWith('/approve'))
+    return 'Phê duyệt giấy ủy quyền đưa đón';
+  if (p.includes('/authorizations/') && p.endsWith('/reject'))
+    return 'Từ chối giấy ủy quyền đưa đón';
 
   // Health
-  if (p === '/health/classes/:classId' && method === 'GET') return 'Tổng quan theo dõi sức khỏe học sinh của lớp';
-  if (p === '/health/classes/:classId/records' && method === 'POST') return 'Ghi nhận chỉ số chiều cao, cân nặng và thể trạng';
-  if (p === '/health/classes/:classId/records' && method === 'DELETE') return 'Xóa hồ sơ kiểm tra sức khỏe';
+  if (p === '/health/classes/:classId' && method === 'GET')
+    return 'Tổng quan theo dõi sức khỏe học sinh của lớp';
+  if (p === '/health/classes/:classId/records' && method === 'POST')
+    return 'Ghi nhận chỉ số chiều cao, cân nặng và thể trạng';
+  if (p === '/health/classes/:classId/records' && method === 'DELETE')
+    return 'Xóa hồ sơ kiểm tra sức khỏe';
 
   // Planning
-  if (p.includes('/activities') && method === 'GET') return 'Danh sách hoạt động giáo dục theo chủ đề';
+  if (p.includes('/activities') && method === 'GET')
+    return 'Danh sách hoạt động giáo dục theo chủ đề';
   if (p.includes('/activities') && method === 'POST') return 'Thêm hoặc lưu hoạt động giáo dục';
   if (p.includes('/activities/:activityId') && method === 'DELETE') return 'Xóa hoạt động giáo dục';
   if (p.includes('/timetable') && method === 'GET') return 'Thời khóa biểu tuần của lớp học';
-  if (p.includes('/assign-activity') && method === 'POST') return 'Gán hoạt động giáo dục vào tiết học';
-  if (p.includes('/timetable/slots') && method === 'POST') return 'Tạo hoặc cập nhật khung giờ tiết học';
-  if (p.includes('/timetable/reorder') && method === 'POST') return 'Sắp xếp lại thứ tự các tiết học trong tuần';
+  if (p.includes('/assign-activity') && method === 'POST')
+    return 'Gán hoạt động giáo dục vào tiết học';
+  if (p.includes('/timetable/slots') && method === 'POST')
+    return 'Tạo hoặc cập nhật khung giờ tiết học';
+  if (p.includes('/timetable/reorder') && method === 'POST')
+    return 'Sắp xếp lại thứ tự các tiết học trong tuần';
   if (p.includes('/timetable/slots/') && method === 'DELETE') return 'Xóa khung giờ tiết học';
   if (p.includes('/allocation') && method === 'GET') return 'Xem bảng phân bổ mục tiêu giáo dục';
   if (p.includes('/allocation') && method === 'POST') return 'Lưu phân bổ mục tiêu giáo dục';
-  if (p.includes('/allocation/publish') && method === 'POST') return 'Phát hành / công bố kế hoạch giáo dục';
+  if (p.includes('/allocation/publish') && method === 'POST')
+    return 'Phát hành / công bố kế hoạch giáo dục';
   if (p === '/planning/ai/allocation') return 'AI gợi ý phân bổ mục tiêu giáo dục';
   if (p === '/planning/ai/generate-activity') return 'AI tự động soạn thảo giáo án hoạt động';
 
   // Curriculum
   if (p === '/curriculum/themes/overview') return 'Tổng quan danh mục chủ đề giáo dục toàn trường';
-  if (p === '/curriculum/themes/detail' && method === 'GET') return 'Chi tiết bộ chủ đề và nhánh chủ đề';
-  if (p === '/curriculum/themes/status' && method === 'PATCH') return 'Cập nhật trạng thái bộ chủ đề (Draft/Active)';
+  if (p === '/curriculum/themes/detail' && method === 'GET')
+    return 'Chi tiết bộ chủ đề và nhánh chủ đề';
+  if (p === '/curriculum/themes/status' && method === 'PATCH')
+    return 'Cập nhật trạng thái bộ chủ đề (Draft/Active)';
   if (p === '/curriculum/themes/detail' && method === 'PUT') return 'Cập nhật nội dung bộ chủ đề';
   if (p === '/curriculum/goals/overview') return 'Tổng quan ngân hàng mục tiêu giáo dục';
   if (p === '/curriculum/goals/detail') return 'Chi tiết ngân hàng mục tiêu theo khối lớp';
   if (p === '/curriculum/goals/status') return 'Kích hoạt hoặc đóng ngân hàng mục tiêu';
-  if (p === '/curriculum/goals/single-detail' && method === 'GET') return 'Xem chi tiết 1 mục tiêu giáo dục cụ thể';
-  if (p === '/curriculum/goals/single-detail/contents' && method === 'PUT') return 'Cập nhật nội dung chi tiết mục tiêu';
+  if (p === '/curriculum/goals/single-detail' && method === 'GET')
+    return 'Xem chi tiết 1 mục tiêu giáo dục cụ thể';
+  if (p === '/curriculum/goals/single-detail/contents' && method === 'PUT')
+    return 'Cập nhật nội dung chi tiết mục tiêu';
   if (p === '/curriculum/goals/item' && method === 'POST') return 'Tạo mục tiêu giáo dục mới';
   if (p === '/curriculum/goals/item' && method === 'PUT') return 'Cập nhật mục tiêu giáo dục';
   if (p === '/curriculum/goals/item' && method === 'DELETE') return 'Xóa mục tiêu giáo dục';
@@ -176,8 +231,10 @@ function generateSummary(route) {
   if (p === '/teachers/:id' && method === 'GET') return 'Chi tiết hồ sơ giáo viên';
   if (p === '/teachers/:id' && method === 'PATCH') return 'Cập nhật thông tin giáo viên';
   if (p === '/teachers/:id' && method === 'DELETE') return 'Xóa giáo viên';
-  if (p === '/teachers/:id/classes' && method === 'POST') return 'Phân công giáo viên phụ trách lớp học';
-  if (p === '/teachers/:id/classes/:classId' && method === 'DELETE') return 'Rút phân công giáo viên khỏi lớp học';
+  if (p === '/teachers/:id/classes' && method === 'POST')
+    return 'Phân công giáo viên phụ trách lớp học';
+  if (p === '/teachers/:id/classes/:classId' && method === 'DELETE')
+    return 'Rút phân công giáo viên khỏi lớp học';
 
   // School Years
   if (p === '/school-years' && method === 'GET') return 'Danh sách các năm học';
@@ -193,33 +250,43 @@ function generateSummary(route) {
   if (p.includes('/execute-transition')) return 'Thực thi chuyển giao dữ liệu sang niên khóa mới';
   if (p.includes('/holidays') && method === 'GET') return 'Danh sách ngày nghỉ lễ, tết';
   if (p.includes('/holidays') && method === 'POST') return 'Thêm ngày nghỉ lễ';
-  if (p.includes('/holidays/import') && method === 'POST') return 'Nhập lịch nghỉ lễ mặc định của Nhà nước';
+  if (p.includes('/holidays/import') && method === 'POST')
+    return 'Nhập lịch nghỉ lễ mặc định của Nhà nước';
   if (p.includes('/holidays/') && method === 'PATCH') return 'Cập nhật ngày nghỉ lễ';
   if (p.includes('/holidays/') && method === 'DELETE') return 'Xóa ngày nghỉ lễ';
 
   // Assessment
   if (p.includes('/records') && method === 'GET') return 'Xem kết quả đánh giá hoạt động học tập';
-  if (p.includes('/records') && method === 'POST') return 'Ghi nhận đánh giá hoạt động học tập của trẻ';
+  if (p.includes('/records') && method === 'POST')
+    return 'Ghi nhận đánh giá hoạt động học tập của trẻ';
   if (p.includes('/records') && method === 'DELETE') return 'Xóa kết quả đánh giá hoạt động';
-  if (p === '/assessment/classes/:classId' && method === 'GET') return 'Tổng quan tình hình đánh giá lớp học';
-  if (p.includes('/monthly') && method === 'GET') return 'Danh sách đánh giá bé ngoan theo tháng (TT28)';
+  if (p === '/assessment/classes/:classId' && method === 'GET')
+    return 'Tổng quan tình hình đánh giá lớp học';
+  if (p.includes('/monthly') && method === 'GET')
+    return 'Danh sách đánh giá bé ngoan theo tháng (TT28)';
   if (p.includes('/monthly') && method === 'POST') return 'Lưu kết quả đánh giá bé ngoan tháng';
-  if (p.includes('/semester') && method === 'GET') return 'Danh sách đánh giá cuối học kỳ theo chuẩn GDMN';
+  if (p.includes('/semester') && method === 'GET')
+    return 'Danh sách đánh giá cuối học kỳ theo chuẩn GDMN';
   if (p.includes('/semester') && method === 'POST') return 'Lưu đánh giá cuối học kỳ';
 
   // Good Behavior
-  if (p === '/good-behavior/classes/:classId' && method === 'GET') return 'Sổ theo dõi bé ngoan và sao rèn luyện';
-  if (p === '/good-behavior/classes/:classId/records' && method === 'POST') return 'Ghi nhận sao và lời khen cho học sinh';
+  if (p === '/good-behavior/classes/:classId' && method === 'GET')
+    return 'Sổ theo dõi bé ngoan và sao rèn luyện';
+  if (p === '/good-behavior/classes/:classId/records' && method === 'POST')
+    return 'Ghi nhận sao và lời khen cho học sinh';
 
   // Parent Portal
   if (p === '/parent/home') return 'Màn hình trang chủ phụ huynh (Tin tức, tổng quan con)';
   if (p === '/parent/schedule') return 'Xem lịch học và thực đơn hàng tuần của bé';
   if (p === '/parent/profile') return 'Xem hồ sơ phụ huynh và danh sách các con đang theo học';
   if (p === '/parent/requests') return 'Danh sách các đơn xin nghỉ, đơn ủy quyền đã gửi';
-  if (p === '/parent/requests/pickup' && method === 'POST') return 'Gửi đơn nhờ người thân đưa đón hộ';
+  if (p === '/parent/requests/pickup' && method === 'POST')
+    return 'Gửi đơn nhờ người thân đưa đón hộ';
   if (p.includes('/cancel') && method === 'POST') return 'Hủy đơn đưa đón';
-  if (p === '/parent/good-behavior' && method === 'GET') return 'Xem hoa bé ngoan và nhận xét của cô giáo';
-  if (p === '/parent/good-behavior/feedback' && method === 'POST') return 'Phụ huynh gửi lời cảm ơn / phản hồi nhận xét';
+  if (p === '/parent/good-behavior' && method === 'GET')
+    return 'Xem hoa bé ngoan và nhận xét của cô giáo';
+  if (p === '/parent/good-behavior/feedback' && method === 'POST')
+    return 'Phụ huynh gửi lời cảm ơn / phản hồi nhận xét';
   if (p === '/parent/notifications') return 'Danh sách thông báo gửi đến phụ huynh';
   if (p.includes('/read') && method === 'PATCH') return 'Đánh dấu thông báo đã đọc';
 
@@ -239,7 +306,7 @@ function toOpenApiPath(p) {
 function extractPathParams(p) {
   const matches = p.match(/:([a-zA-Z0-9_]+)/g);
   if (!matches) return [];
-  return matches.map(m => m.replace(':', ''));
+  return matches.map((m) => m.replace(':', ''));
 }
 
 // Helper to determine Request Schema
@@ -256,45 +323,70 @@ function getRequestSchemaRef(fullPath, method) {
   if (p === '/auth/change-password') return '#/components/schemas/ChangePasswordRequest';
 
   if (p === '/accounts' && m === 'POST') return '#/components/schemas/CreateAccountRequest';
-  if (p.startsWith('/accounts/') && m === 'PATCH') return '#/components/schemas/UpdateAccountRequest';
-  if (p.endsWith('/reset-password') && p.startsWith('/accounts/') && m === 'POST') return '#/components/schemas/ResetPasswordAdminRequest';
+  if (p.startsWith('/accounts/') && m === 'PATCH')
+    return '#/components/schemas/UpdateAccountRequest';
+  if (p.endsWith('/reset-password') && p.startsWith('/accounts/') && m === 'POST')
+    return '#/components/schemas/ResetPasswordAdminRequest';
 
   if (p === '/students' && m === 'POST') return '#/components/schemas/CreateStudentRequest';
-  if (p.startsWith('/students/') && !p.includes('/parents') && m === 'PATCH') return '#/components/schemas/UpdateStudentRequest';
+  if (p.startsWith('/students/') && !p.includes('/parents') && m === 'PATCH')
+    return '#/components/schemas/UpdateStudentRequest';
   if (p.endsWith('/enroll') && m === 'POST') return '#/components/schemas/EnrollStudentRequest';
   if (p.endsWith('/transfer') && m === 'POST') return '#/components/schemas/TransferStudentRequest';
   if (p.includes('/parents') && m === 'POST') return '#/components/schemas/CreateParentRequest';
   if (p.includes('/parents/') && m === 'PATCH') return '#/components/schemas/UpdateParentRequest';
 
   if (p === '/classes' && m === 'POST') return '#/components/schemas/CreateClassRequest';
-  if (p.startsWith('/classes/') && !p.includes('/students') && !p.includes('/teachers') && m === 'PATCH') return '#/components/schemas/UpdateClassRequest';
-  if (p.includes('/teachers') && m === 'POST') return '#/components/schemas/AssignTeacherClassRequest';
-  if (p.includes('/students') && m === 'POST' && !p.includes('/import-students')) return '#/components/schemas/AllocateStudentsRequest';
+  if (
+    p.startsWith('/classes/') &&
+    !p.includes('/students') &&
+    !p.includes('/teachers') &&
+    m === 'PATCH'
+  )
+    return '#/components/schemas/UpdateClassRequest';
+  if (p.includes('/teachers') && m === 'POST')
+    return '#/components/schemas/AssignTeacherClassRequest';
+  if (p.includes('/students') && m === 'POST' && !p.includes('/import-students'))
+    return '#/components/schemas/AllocateStudentsRequest';
   if (p.includes('/transfers') && m === 'POST') return '#/components/schemas/CreateTransferRequest';
 
   if (p === '/teachers' && m === 'POST') return '#/components/schemas/CreateTeacherRequest';
-  if (p.startsWith('/teachers/') && m === 'PATCH') return '#/components/schemas/UpdateTeacherRequest';
-  if (p.includes('/teachers/') && p.includes('/classes') && m === 'POST') return '#/components/schemas/AssignTeacherClassRequest';
+  if (p.startsWith('/teachers/') && m === 'PATCH')
+    return '#/components/schemas/UpdateTeacherRequest';
+  if (p.includes('/teachers/') && p.includes('/classes') && m === 'POST')
+    return '#/components/schemas/AssignTeacherClassRequest';
 
   if (p === '/school-years' && m === 'POST') return '#/components/schemas/CreateSchoolYearRequest';
-  if (p.startsWith('/school-years/') && m === 'PATCH') return '#/components/schemas/UpdateSchoolYearRequest';
+  if (p.startsWith('/school-years/') && m === 'PATCH')
+    return '#/components/schemas/UpdateSchoolYearRequest';
   if (p.includes('/holidays') && m === 'POST') return '#/components/schemas/CreateHolidayRequest';
 
-  if (p.includes('/attendance') && p.includes('/records') && m === 'POST') return '#/components/schemas/SaveAttendanceBatchRequest';
-  if (p.includes('/attendance') && p.includes('/dismissal') && m === 'POST') return '#/components/schemas/SaveDismissalRequest';
-  if (p.includes('/attendance') && p.includes('/authorizations') && m === 'POST') return '#/components/schemas/CreatePickupAuthorizationRequest';
+  if (p.includes('/attendance') && p.includes('/records') && m === 'POST')
+    return '#/components/schemas/SaveAttendanceBatchRequest';
+  if (p.includes('/attendance') && p.includes('/dismissal') && m === 'POST')
+    return '#/components/schemas/SaveDismissalRequest';
+  if (p.includes('/attendance') && p.includes('/authorizations') && m === 'POST')
+    return '#/components/schemas/CreatePickupAuthorizationRequest';
 
-  if (p.includes('/health') && p.includes('/records') && m === 'POST') return '#/components/schemas/SaveHealthRecordBatchRequest';
+  if (p.includes('/health') && p.includes('/records') && m === 'POST')
+    return '#/components/schemas/SaveHealthRecordBatchRequest';
 
-  if (p.includes('/planning') && p.includes('/activities') && m === 'POST') return '#/components/schemas/CreateEducationalActivityRequest';
-  if (p.includes('/curriculum/goals/item') && (m === 'POST' || m === 'PUT')) return '#/components/schemas/CreateEducationalGoalRequest';
+  if (p.includes('/planning') && p.includes('/activities') && m === 'POST')
+    return '#/components/schemas/CreateEducationalActivityRequest';
+  if (p.includes('/curriculum/goals/item') && (m === 'POST' || m === 'PUT'))
+    return '#/components/schemas/CreateEducationalGoalRequest';
 
-  if (p.includes('/assessment') && p.includes('/records') && m === 'POST') return '#/components/schemas/SaveDailyAssessmentBatchRequest';
-  if (p.includes('/assessment') && p.includes('/monthly') && m === 'POST') return '#/components/schemas/SaveMonthlyAssessmentBatchRequest';
-  if (p.includes('/assessment') && p.includes('/semester') && m === 'POST') return '#/components/schemas/SaveSemesterAssessmentBatchRequest';
+  if (p.includes('/assessment') && p.includes('/records') && m === 'POST')
+    return '#/components/schemas/SaveDailyAssessmentBatchRequest';
+  if (p.includes('/assessment') && p.includes('/monthly') && m === 'POST')
+    return '#/components/schemas/SaveMonthlyAssessmentBatchRequest';
+  if (p.includes('/assessment') && p.includes('/semester') && m === 'POST')
+    return '#/components/schemas/SaveSemesterAssessmentBatchRequest';
 
-  if (p.includes('/good-behavior') && p.includes('/records') && m === 'POST') return '#/components/schemas/SaveGoodBehaviorBatchRequest';
-  if (p.includes('/parent/requests/pickup') && m === 'POST') return '#/components/schemas/CreatePickupAuthorizationRequest';
+  if (p.includes('/good-behavior') && p.includes('/records') && m === 'POST')
+    return '#/components/schemas/SaveGoodBehaviorBatchRequest';
+  if (p.includes('/parent/requests/pickup') && m === 'POST')
+    return '#/components/schemas/CreatePickupAuthorizationRequest';
 
   return null;
 }
@@ -307,7 +399,7 @@ const paths = {
       summary: 'Kiểm tra trạng thái máy chủ (Health Check)',
       description: 'Trả về trạng thái hoạt động và thời gian uptime của hệ thống Sorak.',
       responses: {
-        '200': {
+        200: {
           description: 'Máy chủ hoạt động bình thường',
           content: {
             'application/json': {
@@ -343,7 +435,14 @@ for (const r of routes) {
   }
 
   // Add query parameters for common listing endpoints
-  if (method === 'get' && (openPath.endsWith('/students') || openPath.endsWith('/classes') || openPath.endsWith('/teachers') || openPath.endsWith('/accounts') || openPath.endsWith('/school-years'))) {
+  if (
+    method === 'get' &&
+    (openPath.endsWith('/students') ||
+      openPath.endsWith('/classes') ||
+      openPath.endsWith('/teachers') ||
+      openPath.endsWith('/accounts') ||
+      openPath.endsWith('/school-years'))
+  ) {
     parameters.push({
       name: 'page',
       in: 'query',
@@ -375,11 +474,17 @@ for (const r of routes) {
         enum: ['android', 'ios', 'web'],
         default: 'android',
       },
-      description: 'Nền tảng ứng dụng gọi API (Truyền "android" hoặc "ios" để nhận token/session và bypass CAPTCHA cho mobile)',
+      description:
+        'Nền tảng ứng dụng gọi API (Truyền "android" hoặc "ios" để nhận token/session và bypass CAPTCHA cho mobile)',
     });
   }
 
-  const isPublic = (r.fullPath === '/auth/login' || r.fullPath === '/auth/mobile-challenge' || r.fullPath === '/auth/forgot-password' || r.fullPath === '/auth/verify-otp' || r.fullPath === '/auth/reset-password' || r.fullPath === '/auth/refresh');
+  const isPublic =
+    r.fullPath === '/auth/login' ||
+    r.fullPath === '/auth/forgot-password' ||
+    r.fullPath === '/auth/verify-otp' ||
+    r.fullPath === '/auth/reset-password' ||
+    r.fullPath === '/auth/refresh';
 
   const op = {
     tags: [tag],
@@ -435,18 +540,7 @@ for (const r of routes) {
     }
   }
 
-  if (r.fullPath === '/auth/mobile-challenge') {
-    op.responses = {
-      '200': {
-        description: 'Trang HTML giao diện Cloudflare Turnstile cho Mobile WebView',
-        content: {
-          'text/html': {
-            schema: { type: 'string' },
-          },
-        },
-      },
-    };
-  } else {
+  {
     let successSchema = {
       type: 'object',
       properties: {
@@ -462,7 +556,7 @@ for (const r of routes) {
     }
 
     op.responses = {
-      '200': {
+      200: {
         description: 'Thao tác thành công',
         content: {
           'application/json': {
@@ -470,7 +564,7 @@ for (const r of routes) {
           },
         },
       },
-      '400': {
+      400: {
         description: 'Dữ liệu không hợp lệ (Validation Error)',
         content: {
           'application/json': {
@@ -478,24 +572,26 @@ for (const r of routes) {
           },
         },
       },
-      ...(isPublic ? {} : {
-        '401': {
-          description: 'Chưa xác thực hoặc Token đã hết hạn',
-          content: {
-            'application/json': {
-              schema: { $ref: '#/components/schemas/ErrorResponse' },
+      ...(isPublic
+        ? {}
+        : {
+            401: {
+              description: 'Chưa xác thực hoặc Token đã hết hạn',
+              content: {
+                'application/json': {
+                  schema: { $ref: '#/components/schemas/ErrorResponse' },
+                },
+              },
             },
-          },
-        },
-        '403': {
-          description: 'Không đủ quyền hạn truy cập (Forbidden)',
-          content: {
-            'application/json': {
-              schema: { $ref: '#/components/schemas/ErrorResponse' },
+            403: {
+              description: 'Không đủ quyền hạn truy cập (Forbidden)',
+              content: {
+                'application/json': {
+                  schema: { $ref: '#/components/schemas/ErrorResponse' },
+                },
+              },
             },
-          },
-        },
-      }),
+          }),
     };
   }
 
@@ -538,18 +634,22 @@ const componentsSchemas = {
     type: 'object',
     required: ['password'],
     properties: {
-      username: { type: 'string', example: 'CB20001', description: 'Tên đăng nhập hoặc mã tài khoản' },
-      password: { type: 'string', format: 'password', example: 'Sorak@2026', description: 'Mật khẩu' },
+      username: {
+        type: 'string',
+        example: 'CB20001',
+        description: 'Tên đăng nhập hoặc mã tài khoản',
+      },
+      password: {
+        type: 'string',
+        format: 'password',
+        example: 'Sorak@2026',
+        description: 'Mật khẩu',
+      },
       role: {
         type: 'string',
         enum: ['TEACHER_GV', 'PARENT_PH', 'PRINCIPAL_BGH', 'ADMIN_BGH'],
         example: 'TEACHER_GV',
         description: 'Vai trò người dùng đăng nhập',
-      },
-      captchaToken: {
-        type: 'string',
-        example: 'sorak-mobile-bypass',
-        description: 'Mã xác thực bảo vệ bot Cloudflare Turnstile (Dùng "sorak-mobile-bypass" cho Mobile App)',
       },
       rememberMe: { type: 'boolean', default: true },
     },
@@ -645,7 +745,11 @@ const componentsSchemas = {
     properties: {
       id: { type: 'string', example: 'usr_1001' },
       username: { type: 'string', example: 'gvhontre' },
-      role: { type: 'string', enum: ['PRINCIPAL_BGH', 'TEACHER_GV', 'PARENT_PH'], example: 'TEACHER_GV' },
+      role: {
+        type: 'string',
+        enum: ['PRINCIPAL_BGH', 'TEACHER_GV', 'PARENT_PH'],
+        example: 'TEACHER_GV',
+      },
       isActive: { type: 'boolean', example: true },
       is2faEnabled: { type: 'boolean', example: false },
       createdAt: { type: 'string', format: 'date-time', example: '2026-09-01T08:00:00Z' },
@@ -657,7 +761,11 @@ const componentsSchemas = {
     properties: {
       username: { type: 'string', example: 'gvhontre02' },
       password: { type: 'string', format: 'password', example: 'Sorak@2026' },
-      role: { type: 'string', enum: ['PRINCIPAL_BGH', 'TEACHER_GV', 'PARENT_PH'], example: 'TEACHER_GV' },
+      role: {
+        type: 'string',
+        enum: ['PRINCIPAL_BGH', 'TEACHER_GV', 'PARENT_PH'],
+        example: 'TEACHER_GV',
+      },
       fullName: { type: 'string', example: 'Lê Thị Thu Thảo' },
       email: { type: 'string', format: 'email', example: 'thuthao@mamnonhontre.sorak.io.vn' },
       phone: { type: 'string', example: '0912345678' },
@@ -691,7 +799,11 @@ const componentsSchemas = {
       gender: { type: 'string', enum: ['MALE', 'FEMALE'], example: 'MALE' },
       ethnicity: { type: 'string', example: 'Kinh' },
       address: { type: 'string', example: 'Xã Hòn Tre, Kiên Hải, Kiên Giang' },
-      status: { type: 'string', enum: ['STUDYING', 'SUSPENDED', 'DROPPED', 'GRADUATED'], example: 'STUDYING' },
+      status: {
+        type: 'string',
+        enum: ['STUDYING', 'SUSPENDED', 'DROPPED', 'GRADUATED'],
+        example: 'STUDYING',
+      },
       className: { type: 'string', example: 'Lớp Chồi 1' },
     },
   },
@@ -807,7 +919,11 @@ const componentsSchemas = {
     required: ['teacherId', 'roleInClass'],
     properties: {
       teacherId: { type: 'string', example: 'tch_1001' },
-      roleInClass: { type: 'string', enum: ['HEAD_TEACHER', 'ASSISTANT_TEACHER'], example: 'HEAD_TEACHER' },
+      roleInClass: {
+        type: 'string',
+        enum: ['HEAD_TEACHER', 'ASSISTANT_TEACHER'],
+        example: 'HEAD_TEACHER',
+      },
     },
   },
   AllocateStudentsRequest: {
@@ -842,7 +958,11 @@ const componentsSchemas = {
       phone: { type: 'string', example: '0901234567' },
       email: { type: 'string', example: 'thucuc@mamnonhontre.sorak.io.vn' },
       qualification: { type: 'string', example: 'Đại học Sư phạm Mầm non' },
-      workStatus: { type: 'string', enum: ['WORKING', 'LEAVE_OF_ABSENCE', 'RESIGNED'], example: 'WORKING' },
+      workStatus: {
+        type: 'string',
+        enum: ['WORKING', 'LEAVE_OF_ABSENCE', 'RESIGNED'],
+        example: 'WORKING',
+      },
     },
   },
   CreateTeacherRequest: {
@@ -858,7 +978,11 @@ const componentsSchemas = {
       phone: { type: 'string', example: '0918765432' },
       email: { type: 'string', format: 'email', example: 'mai.tran@mamnonhontre.sorak.io.vn' },
       position: { type: 'string', example: 'Giáo viên mầm non' },
-      workStatus: { type: 'string', enum: ['WORKING', 'LEAVE_OF_ABSENCE', 'RESIGNED'], default: 'WORKING' },
+      workStatus: {
+        type: 'string',
+        enum: ['WORKING', 'LEAVE_OF_ABSENCE', 'RESIGNED'],
+        default: 'WORKING',
+      },
     },
   },
   UpdateTeacherRequest: {
@@ -921,7 +1045,11 @@ const componentsSchemas = {
     required: ['studentId', 'status'],
     properties: {
       studentId: { type: 'string', example: 'stu_1001' },
-      status: { type: 'string', enum: ['PRESENT', 'ABSENT_PERMITTED', 'ABSENT_UNPERMITTED'], example: 'PRESENT' },
+      status: {
+        type: 'string',
+        enum: ['PRESENT', 'ABSENT_PERMITTED', 'ABSENT_UNPERMITTED'],
+        example: 'PRESENT',
+      },
       temperature: { type: 'number', example: 36.8 },
       absenceReason: { type: 'string', example: 'Bé bị ốm' },
       note: { type: 'string', example: 'Mẹ dặn cho bé uống nhiều nước' },
@@ -946,7 +1074,10 @@ const componentsSchemas = {
       pickerName: { type: 'string', example: 'Bà Nguyễn Thị Lan' },
       relationship: { type: 'string', example: 'GRANDMOTHER' },
       pickupTime: { type: 'string', format: 'date-time', example: '2026-11-03T16:45:00Z' },
-      photoUrl: { type: 'string', example: 'https://mamnonhontre.sorak.io.vn/uploads/pickup/pic_123.jpg' },
+      photoUrl: {
+        type: 'string',
+        example: 'https://mamnonhontre.sorak.io.vn/uploads/pickup/pic_123.jpg',
+      },
       notes: { type: 'string', example: 'Đã giao sổ bé ngoan cho bà' },
     },
   },
@@ -958,7 +1089,10 @@ const componentsSchemas = {
       authorizedPersonName: { type: 'string', example: 'Bác Lê Văn Hùng' },
       phone: { type: 'string', example: '0977889900' },
       relationship: { type: 'string', example: 'UNCLE' },
-      photoUrl: { type: 'string', example: 'https://mamnonhontre.sorak.io.vn/uploads/auth/auth_pic_1.jpg' },
+      photoUrl: {
+        type: 'string',
+        example: 'https://mamnonhontre.sorak.io.vn/uploads/auth/auth_pic_1.jpg',
+      },
       notes: { type: 'string', example: 'Ủy quyền đón bé trong 3 ngày bố mẹ đi công tác' },
     },
   },
@@ -997,12 +1131,28 @@ const componentsSchemas = {
       title: { type: 'string', example: 'Tạo hình: Xé dán cánh buồm' },
       routineSlot: {
         type: 'string',
-        enum: ['ARRIVAL_PLAY', 'MORNING_EXERCISE', 'DIRECTED_STUDY', 'CORNER_PLAY', 'OUTDOOR_PLAY', 'HYGIENE_MEAL_SLEEP', 'AFTERNOON_ACTIVITY', 'RETURN_CHILD'],
+        enum: [
+          'ARRIVAL_PLAY',
+          'MORNING_EXERCISE',
+          'DIRECTED_STUDY',
+          'CORNER_PLAY',
+          'OUTDOOR_PLAY',
+          'HYGIENE_MEAL_SLEEP',
+          'AFTERNOON_ACTIVITY',
+          'RETURN_CHILD',
+        ],
         example: 'DIRECTED_STUDY',
       },
-      objective: { type: 'string', example: 'Rèn luyện kỹ năng xé dải, xé bấm bằng ngón tay cái và ngón trỏ' },
+      objective: {
+        type: 'string',
+        example: 'Rèn luyện kỹ năng xé dải, xé bấm bằng ngón tay cái và ngón trỏ',
+      },
       preparation: { type: 'string', example: 'Giấy màu, hồ dán, giấy A4 vẽ sẵn hình biển' },
-      procedure: { type: 'string', example: '1. Ổn định và trò chuyện\n2. Cô hướng dẫn thao tác\n3. Trẻ thực hiện\n4. Trưng bày và nhận xét' },
+      procedure: {
+        type: 'string',
+        example:
+          '1. Ổn định và trò chuyện\n2. Cô hướng dẫn thao tác\n3. Trẻ thực hiện\n4. Trưng bày và nhận xét',
+      },
       evaluationCriteria: { type: 'string', example: 'Trẻ dán được ít nhất 2 cánh buồm ngay ngắn' },
     },
   },
@@ -1011,9 +1161,20 @@ const componentsSchemas = {
     required: ['goalCode', 'domain', 'ageGroup', 'statement'],
     properties: {
       goalCode: { type: 'string', example: 'MT-TC-01' },
-      domain: { type: 'string', enum: ['PHYSICAL', 'COGNITIVE', 'LANGUAGE', 'SOCIO_EMOTIONAL', 'AESTHETIC'], example: 'PHYSICAL' },
-      ageGroup: { type: 'string', enum: ['NURSERY_NHA_TRE', 'JUNIOR_MAM', 'MIDDLE_CHOI', 'SENIOR_LA'], example: 'MIDDLE_CHOI' },
-      statement: { type: 'string', example: 'Trẻ thực hiện được các vận động cơ bản: Đi, chạy, nhảy, tung bắt bóng' },
+      domain: {
+        type: 'string',
+        enum: ['PHYSICAL', 'COGNITIVE', 'LANGUAGE', 'SOCIO_EMOTIONAL', 'AESTHETIC'],
+        example: 'PHYSICAL',
+      },
+      ageGroup: {
+        type: 'string',
+        enum: ['NURSERY_NHA_TRE', 'JUNIOR_MAM', 'MIDDLE_CHOI', 'SENIOR_LA'],
+        example: 'MIDDLE_CHOI',
+      },
+      statement: {
+        type: 'string',
+        example: 'Trẻ thực hiện được các vận động cơ bản: Đi, chạy, nhảy, tung bắt bóng',
+      },
       isMandatory: { type: 'boolean', default: true },
     },
   },
@@ -1023,6 +1184,12 @@ const componentsSchemas = {
     type: 'object',
     required: ['activityId', 'date', 'records'],
     properties: {
+      slotId: {
+        type: 'string',
+        description:
+          'ID của tiết học trên thời khóa biểu (sub_theme_activities.id) để phân biệt khi cùng một hoạt động diễn ra nhiều lần trong ngày',
+        example: '101',
+      },
       activityId: { type: 'string', example: 'act_1001' },
       date: { type: 'string', format: 'date', example: '2026-11-03' },
       records: {
@@ -1032,7 +1199,11 @@ const componentsSchemas = {
           required: ['studentId', 'status'],
           properties: {
             studentId: { type: 'string', example: 'stu_1001' },
-            status: { type: 'string', enum: ['NOT_ACHIEVED', 'ACHIEVED', 'OUTSTANDING'], example: 'ACHIEVED' },
+            status: {
+              type: 'string',
+              enum: ['NOT_ACHIEVED', 'ACHIEVED', 'OUTSTANDING'],
+              example: 'ACHIEVED',
+            },
             note: { type: 'string', example: 'Bé xé dán rất khéo tay' },
           },
         },
@@ -1053,7 +1224,10 @@ const componentsSchemas = {
           required: ['studentId', 'awardedStar'],
           properties: {
             studentId: { type: 'string', example: 'stu_1001' },
-            criteriaScores: { type: 'object', example: { an_uong: true, le_phep: true, cham_chi: true } },
+            criteriaScores: {
+              type: 'object',
+              example: { an_uong: true, le_phep: true, cham_chi: true },
+            },
             awardedStar: { type: 'boolean', example: true },
             teacherNote: { type: 'string', example: 'Bé ngoan, chăm chỉ ăn hết suất' },
           },
@@ -1075,8 +1249,15 @@ const componentsSchemas = {
           required: ['studentId', 'overallResult'],
           properties: {
             studentId: { type: 'string', example: 'stu_1001' },
-            overallResult: { type: 'string', enum: ['DAT_CHUAN', 'CHUA_DAT'], example: 'DAT_CHUAN' },
-            summaryNote: { type: 'string', example: 'Đạt chuẩn phát triển 5 lĩnh vực theo độ tuổi' },
+            overallResult: {
+              type: 'string',
+              enum: ['DAT_CHUAN', 'CHUA_DAT'],
+              example: 'DAT_CHUAN',
+            },
+            summaryNote: {
+              type: 'string',
+              example: 'Đạt chuẩn phát triển 5 lĩnh vực theo độ tuổi',
+            },
           },
         },
       },
@@ -1114,14 +1295,26 @@ const openapiSpec = {
     description: `Tài liệu API đầy đủ và toàn diện của **Hệ thống Quản lý Trường Mầm non Sorak (Capstone SEP490)**.\nBao gồm toàn bộ **${routes.length} endpoints** thuộc 14 phân hệ nghiệp vụ và **${Object.keys(componentsSchemas).length} Schemas chi tiết** (Thực thể Prisma 3NF, Request DTOs và Response Wrappers).`,
   },
   servers: [
-    { url: 'https://testmamnonhontre.sorak.io.vn/api', description: '🧪 Server Test / Staging (Dành cho Tester & Mobile Dev)' },
-    { url: 'https://test2mamnonhontre.sorak.io.vn/api', description: '🧪 Server Test 2 (Môi trường Staging Test 2)' },
-    { url: 'https://mamnonhontre.sorak.io.vn/api', description: '🚀 Server Production (Hệ thống chính thức)' },
+    {
+      url: 'https://testmamnonhontre.sorak.io.vn/api',
+      description: '🧪 Server Test / Staging (Dành cho Tester & Mobile Dev)',
+    },
+    {
+      url: 'https://test2mamnonhontre.sorak.io.vn/api',
+      description: '🧪 Server Test 2 (Môi trường Staging Test 2)',
+    },
+    {
+      url: 'https://mamnonhontre.sorak.io.vn/api',
+      description: '🚀 Server Production (Hệ thống chính thức)',
+    },
     { url: '/api', description: 'Current Server (Tự động thích ứng domain hiện tại)' },
-    { url: 'http://103.69.191.210:8084/api', description: 'VPS Staging Port 8084 (HTTP Trực tiếp)' },
+    {
+      url: 'http://103.69.191.210:8084/api',
+      description: 'VPS Staging Port 8084 (HTTP Trực tiếp)',
+    },
     { url: 'http://localhost:3000/api', description: 'Local Development Server' },
   ],
-  tags: Object.keys(tagMeta).map(name => ({
+  tags: Object.keys(tagMeta).map((name) => ({
     name,
     description: tagMeta[name],
   })),
@@ -1141,4 +1334,12 @@ const openapiSpec = {
 
 const yamlStr = YAML.stringify(openapiSpec);
 fs.writeFileSync('./src/docs/openapi.yaml', yamlStr, 'utf8');
-console.log('Successfully generated full openapi.yaml with ' + Object.keys(paths).length + ' distinct paths, ' + routes.length + ' operations, and ' + Object.keys(componentsSchemas).length + ' comprehensive schemas!');
+console.log(
+  'Successfully generated full openapi.yaml with ' +
+    Object.keys(paths).length +
+    ' distinct paths, ' +
+    routes.length +
+    ' operations, and ' +
+    Object.keys(componentsSchemas).length +
+    ' comprehensive schemas!',
+);

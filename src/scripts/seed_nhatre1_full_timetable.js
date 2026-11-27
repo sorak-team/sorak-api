@@ -29,29 +29,48 @@ async function seedNhaTre1SevenSlotsTimetable() {
 
   const getGoal = (code) => goals.find((g) => g.goal_code === code) || goals[0];
 
-  // 2. Link Goals to ClassThemeGoal for this theme
-  console.log('Linking ClassThemeGoals...');
-  const goalCodesToLink = ['MT 01', 'MT 02', 'MT 03', 'MT 04', 'MT 05', 'MT 08', 'MT 09', 'MT 10', 'MT 11'];
+  // 2. Link Contents of selected Goals to ClassThemeContent for this theme
+  console.log('Linking ClassThemeContents...');
+  const goalCodesToLink = [
+    'MT 01',
+    'MT 02',
+    'MT 03',
+    'MT 04',
+    'MT 05',
+    'MT 08',
+    'MT 09',
+    'MT 10',
+    'MT 11',
+  ];
   for (const code of goalCodesToLink) {
     const g = getGoal(code);
     if (!g) continue;
-    const existing = await prisma.classThemeGoal.findFirst({
-      where: { class_id: classId, theme_id: themeId, goal_id: g.goal_id },
+    const contents = await prisma.educationalContent.findMany({
+      where: { goal_id: g.goal_id, deleted_at: null },
+      select: { content_id: true },
     });
-    if (!existing) {
-      await prisma.classThemeGoal.create({
-        data: {
-          class_id: classId,
-          theme_id: themeId,
-          goal_id: g.goal_id,
-        },
+    for (const cnt of contents) {
+      const existing = await prisma.classThemeContent.findFirst({
+        where: { class_id: classId, theme_id: themeId, content_id: cnt.content_id },
       });
+      if (!existing) {
+        await prisma.classThemeContent.create({
+          data: {
+            class_id: classId,
+            theme_id: themeId,
+            content_id: cnt.content_id,
+          },
+        });
+      }
     }
   }
 
   // 3. Clear existing subThemeActivity for this class in Theme 219
   const subThemeIds = theme.sub_themes.map((st) => st.sub_theme_id);
-  console.log('Clearing old activities for subThemes:', subThemeIds.map((s) => s.toString()));
+  console.log(
+    'Clearing old activities for subThemes:',
+    subThemeIds.map((s) => s.toString()),
+  );
   await prisma.subThemeActivity.deleteMany({
     where: {
       class_id: classId,

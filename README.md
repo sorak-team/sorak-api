@@ -67,16 +67,20 @@ sorak-api/
 ### Installation & Setup
 
 1. Clone the repository and enter the directory:
+
    ```bash
    git clone https://github.com/sorak-team/sorak-api.git
    cd sorak-api
    ```
 
 2. Configure environment variables:
+
    ```bash
    cp .env.example .env
    ```
+
    Update `.env` with your PostgreSQL connection string and secrets:
+
    ```env
    PORT=3000
    DATABASE_URL="postgresql://postgres:password@localhost:5432/sorak_db?schema=public"
@@ -86,11 +90,13 @@ sorak-api/
    ```
 
 3. Install dependencies:
+
    ```bash
    npm install
    ```
 
 4. Run database migrations and seed default data:
+
    ```bash
    npm run prisma:generate
    npm run prisma:migrate
@@ -119,9 +125,9 @@ The API will be available at `http://localhost:3000`. Health check endpoint: `GE
 
 When seeded, the following test accounts are provisioned with default password `Sorak@2026` (compliant with rule BR_06: >=8 chars, uppercase, digit, special character):
 
-| Role | Username | Description |
-| :--- | :--- | :--- |
-| Principal / Admin | `ADMIN01` | System configuration, academic years, class transfers |
-| Teacher (Primary) | `CB24001` | Homeroom teacher with class management permissions |
-| Teacher (Assistant) | `CB25001` | Subject/assistant educator |
-| Parent | `HS26001` | Parent portal account linked to enrolled student |
+| Role                | Username  | Description                                           |
+| :------------------ | :-------- | :---------------------------------------------------- |
+| Principal / Admin   | `ADMIN01` | System configuration, academic years, class transfers |
+| Teacher (Primary)   | `CB24001` | Homeroom teacher with class management permissions    |
+| Teacher (Assistant) | `CB25001` | Subject/assistant educator                            |
+| Parent              | `HS26001` | Parent portal account linked to enrolled student      |

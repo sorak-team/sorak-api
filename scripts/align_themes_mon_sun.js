@@ -58,7 +58,9 @@ async function alignThemesMonSun() {
       },
     });
 
-    console.log(`✅ Theme "${theme.name}": ${themeStartStr} (T2) -> ${themeEndStr} (CN) [${theme.sub_themes.length} tuần]\n`);
+    console.log(
+      `✅ Theme "${theme.name}": ${themeStartStr} (T2) -> ${themeEndStr} (CN) [${theme.sub_themes.length} tuần]\n`,
+    );
   }
 
   // 2. Process NHA_TRE themes
@@ -115,7 +117,9 @@ async function alignThemesMonSun() {
     }
   }
 
-  console.log(`✨ Successfully re-aligned ${remappedCount} activities to their exact sub-theme weeks.`);
+  console.log(
+    `✨ Successfully re-aligned ${remappedCount} activities to their exact sub-theme weeks.`,
+  );
   console.log('🎉 Done!');
 }
 

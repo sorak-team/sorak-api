@@ -141,7 +141,9 @@ async function restoreMamThemes() {
     }
 
     currentWeek += subCount;
-    console.log(`✅ Restored Theme "${item.name}": ${tStartDate.toISOString().slice(0, 10)} -> ${tEndDate.toISOString().slice(0, 10)} (${subCount} tuần)`);
+    console.log(
+      `✅ Restored Theme "${item.name}": ${tStartDate.toISOString().slice(0, 10)} -> ${tEndDate.toISOString().slice(0, 10)} (${subCount} tuần)`,
+    );
   }
 
   // Also relink sub_theme_activities

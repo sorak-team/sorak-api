@@ -24,7 +24,9 @@ async function main() {
   });
   console.log(`Deleted ${deletedThemes.count} junk themes.`);
 
-  console.log('✓ Cleanup complete! Themes are now 100% unique, chronological, and non-overlapping.');
+  console.log(
+    '✓ Cleanup complete! Themes are now 100% unique, chronological, and non-overlapping.',
+  );
 }
 
 main()
@@ -33,4 +35,3 @@ main()
     process.exit(1);
   })
   .finally(() => prisma.$disconnect());
-

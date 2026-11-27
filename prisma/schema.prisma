@@ -1,6 +1,6 @@
 // ============================================================================
 // SORAK PRESCHOOL SYSTEM — COMPLETE 3NF PHYSICAL PRISMA SCHEMA DEFINITION
-// Single Source of Truth (SSOT) • 27 Tables • 18 Domain PostgreSQL Enums
+// Single Source of Truth (SSOT) • 28 Tables • 20 Domain PostgreSQL Enums
 // Dual-ID Architecture: High-speed BIGSERIAL PKs + Unguessable Public UUIDv4
 // ============================================================================
 
@@ -14,7 +14,7 @@ datasource db {
 }
 
 // ============================================================================
-// DOMAIN ENUMS (18 ENUMERATIONS)
+// DOMAIN ENUMS (20 ENUMERATIONS)
 // ============================================================================
 
 enum UserRoleEnum {
@@ -194,7 +194,7 @@ enum CurriculumThemeStatusEnum {
 enum ThemePlanStatusEnum {
   DRAFT
   PENDING_APPROVAL
-  USED
+  APPROVED
   REJECTED
 
   @@map("theme_plan_status_enum")
@@ -380,11 +380,11 @@ model Class {
   student_enrollments  StudentEnrollment[]
   class_transfers_from ClassTransfer[]      @relation("ClassTransferFrom")
   class_transfers_to   ClassTransfer[]      @relation("ClassTransferTo")
-  attendances          Attendance[]
-  sub_theme_activities SubThemeActivity[]
+  attendances            Attendance[]
+  educational_activities EducationalActivity[]
+  sub_theme_activities   SubThemeActivity[]
   monthly_assessments  MonthlyAssessment[]
   semester_assessments SemesterAssessment[]
-  theme_goals          ClassThemeGoal[]
   theme_contents       ClassThemeContent[]
   theme_plans          ClassThemePlan[]
 
@@ -693,7 +693,7 @@ model SchoolHoliday {
 }
 
 // ============================================================================
-// MODULE 7: CURRICULUM & EDUCATIONAL PLANNING (7 TABLES)
+// MODULE 7: CURRICULUM & EDUCATIONAL PLANNING (8 TABLES)
 // ============================================================================
 
 model CurriculumTheme {
@@ -715,7 +715,6 @@ model CurriculumTheme {
   // Relations
   school_year    SchoolYear                @relation(fields: [school_year_id], references: [school_year_id], onDelete: Restrict)
   sub_themes     SubTheme[]
-  class_goals    ClassThemeGoal[]
   class_contents ClassThemeContent[]
   class_plans    ClassThemePlan[]
   activities     EducationalActivity[]
@@ -766,7 +765,6 @@ model EducationalGoal {
   school_year       SchoolYear               @relation(fields: [school_year_id], references: [school_year_id], onDelete: Restrict)
   contents          EducationalContent[]
   daily_assessments DailyAssessment[]
-  class_theme_goals ClassThemeGoal[]
 
   @@index([school_year_id, age_group, domain], map: "idx_goals_domain_search")
   @@index([indicator_code], map: "idx_goals_indicator")
@@ -796,6 +794,7 @@ model EducationalActivity {
   public_id            String                @unique @default(dbgenerated("uuid_generate_v4()")) @db.Uuid
   content_id           BigInt
   theme_id             BigInt?
+  class_id             BigInt?
   created_by           BigInt                @default(1)
   updated_by           BigInt?
   routine_slot         DailyRoutineSlotEnum
@@ -811,6 +810,7 @@ model EducationalActivity {
   // Relations
   content              EducationalContent    @relation(fields: [content_id], references: [content_id], onDelete: Cascade)
   theme                CurriculumTheme?      @relation(fields: [theme_id], references: [theme_id], onDelete: SetNull)
+  class                Class?                @relation(fields: [class_id], references: [class_id], onDelete: Cascade)
   creator              Account               @relation("EducationalActivityCreatedBy", fields: [created_by], references: [account_id], onDelete: Restrict)
   updater              Account?              @relation("EducationalActivityUpdatedBy", fields: [updated_by], references: [account_id], onDelete: SetNull)
   sub_theme_activities SubThemeActivity[]
@@ -819,6 +819,7 @@ model EducationalActivity {
   @@index([routine_slot], map: "idx_activities_slot")
   @@index([content_id], map: "idx_activities_content")
   @@index([theme_id], map: "idx_activities_theme")
+  @@index([class_id], map: "idx_activities_class")
   @@index([created_by], map: "idx_activities_creator")
   @@map("educational_activities")
 }
@@ -843,33 +844,15 @@ model SubThemeActivity {
   class          Class                         @relation(fields: [class_id], references: [class_id], onDelete: Restrict)
   sub_theme      SubTheme                      @relation(fields: [sub_theme_id], references: [sub_theme_id], onDelete: Cascade)
   activity       EducationalActivity           @relation(fields: [activity_id], references: [activity_id], onDelete: Restrict)
-  creator        Account                       @relation("SubThemeActivityCreatedBy", fields: [created_by], references: [account_id], onDelete: Restrict)
-  updater        Account?                      @relation("SubThemeActivityUpdatedBy", fields: [updated_by], references: [account_id], onDelete: SetNull)
+  creator           Account                       @relation("SubThemeActivityCreatedBy", fields: [created_by], references: [account_id], onDelete: Restrict)
+  updater           Account?                      @relation("SubThemeActivityUpdatedBy", fields: [updated_by], references: [account_id], onDelete: SetNull)
+  daily_assessments DailyAssessment[]
 
   @@index([class_id, scheduled_date, routine_slot], map: "idx_sub_theme_activities_date")
   @@index([sub_theme_id], map: "idx_sub_theme_activities_theme")
   @@index([status], map: "idx_sub_theme_activities_status")
   @@index([created_by], map: "idx_sub_theme_activities_creator")
   @@map("sub_theme_activities")
-}
-
-model ClassThemeGoal {
-  id         BigInt          @id @default(autoincrement())
-  class_id   BigInt
-  theme_id   BigInt
-  goal_id    BigInt
-  created_at DateTime        @default(now()) @db.Timestamptz(6)
-  updated_at DateTime        @default(now()) @updatedAt @db.Timestamptz(6)
-
-  // Relations
-  class      Class           @relation(fields: [class_id], references: [class_id], onDelete: Cascade)
-  theme      CurriculumTheme @relation(fields: [theme_id], references: [theme_id], onDelete: Cascade)
-  goal       EducationalGoal @relation(fields: [goal_id], references: [goal_id], onDelete: Cascade)
-
-  @@unique([class_id, theme_id, goal_id], map: "uq_class_theme_goal")
-  @@index([class_id, theme_id], map: "idx_class_theme_goals_lookup")
-  @@index([goal_id], map: "idx_class_theme_goals_goal")
-  @@map("class_theme_goals")
 }
 
 model ClassThemeContent {
@@ -924,27 +907,30 @@ model ClassThemePlan {
 // ============================================================================
 
 model DailyAssessment {
-  daily_assessment_id BigInt                    @id @default(autoincrement())
-  public_id           String                    @unique @default(dbgenerated("uuid_generate_v4()")) @db.Uuid
-  student_id          BigInt
-  activity_id         BigInt
-  goal_id             BigInt?
-  assessment_date     DateTime                  @db.Date
-  status              DailyAssessmentStatusEnum @default(PENDING)
-  notes               String?                   @db.VarChar(255)
-  evaluated_by        BigInt
-  created_at          DateTime                  @default(now()) @db.Timestamptz(6)
-  updated_at          DateTime                  @default(now()) @updatedAt @db.Timestamptz(6)
+  daily_assessment_id   BigInt                    @id @default(autoincrement())
+  public_id             String                    @unique @default(dbgenerated("uuid_generate_v4()")) @db.Uuid
+  student_id            BigInt
+  activity_id           BigInt
+  sub_theme_activity_id BigInt?
+  goal_id               BigInt?
+  assessment_date       DateTime                  @db.Date
+  status                DailyAssessmentStatusEnum @default(PENDING)
+  notes                 String?                   @db.VarChar(255)
+  evaluated_by          BigInt
+  created_at            DateTime                  @default(now()) @db.Timestamptz(6)
+  updated_at            DateTime                  @default(now()) @updatedAt @db.Timestamptz(6)
 
   // Relations
-  student             Student                   @relation(fields: [student_id], references: [student_id], onDelete: Cascade)
-  activity            EducationalActivity       @relation(fields: [activity_id], references: [activity_id], onDelete: Restrict)
-  goal                EducationalGoal?          @relation(fields: [goal_id], references: [goal_id], onDelete: SetNull)
-  evaluator           Account                   @relation("DailyAssessmentEvaluatedBy", fields: [evaluated_by], references: [account_id], onDelete: Restrict)
+  student               Student                   @relation(fields: [student_id], references: [student_id], onDelete: Cascade)
+  activity              EducationalActivity       @relation(fields: [activity_id], references: [activity_id], onDelete: Restrict)
+  sub_theme_activity    SubThemeActivity?         @relation(fields: [sub_theme_activity_id], references: [id], onDelete: SetNull)
+  goal                  EducationalGoal?          @relation(fields: [goal_id], references: [goal_id], onDelete: SetNull)
+  evaluator             Account                   @relation("DailyAssessmentEvaluatedBy", fields: [evaluated_by], references: [account_id], onDelete: Restrict)
 
-  @@unique([student_id, activity_id, assessment_date], map: "uq_student_activity_date")
+  @@unique([student_id, sub_theme_activity_id], map: "uq_student_sub_theme_activity")
   @@index([student_id, assessment_date], map: "idx_daily_assessments_lookup")
   @@index([activity_id, assessment_date], map: "idx_daily_assessments_activity")
+  @@index([sub_theme_activity_id], map: "idx_daily_assessments_sub_theme_activity")
   @@index([goal_id, assessment_date], map: "idx_daily_assessments_goal")
   @@index([evaluated_by], map: "idx_daily_assessments_evaluator")
   @@map("daily_assessments")
