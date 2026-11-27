@@ -33,7 +33,8 @@ export const ALL_NHA_TRE_THEMES = [
     name: 'Đồ chơi yêu thích của bé',
     start_date: new Date('2026-09-28'),
     end_date: new Date('2026-10-25'),
-    description: 'Nhận biết các loại đồ chơi an toàn, phát triển giác quan và thói quen cất đồ chơi gọn gàng',
+    description:
+      'Nhận biết các loại đồ chơi an toàn, phát triển giác quan và thói quen cất đồ chơi gọn gàng',
     sub_themes: [
       {
         name: 'Tuần 1: Khám phá đồ chơi yêu thích của bé',
@@ -376,7 +377,9 @@ export async function seedNhaTreThemes() {
     status: 'PUBLISHED',
   });
 
-  console.log(`🎉 Thành công! Đã công bố ${publishResult.summary?.publishedCount}/${publishResult.summary?.totalThemes} chủ đề (${publishResult.summary?.totalSubThemes} chủ đề nhánh) cho Khối Nhà trẻ 2026–2027!`);
+  console.log(
+    `🎉 Thành công! Đã công bố ${publishResult.summary?.publishedCount}/${publishResult.summary?.totalThemes} chủ đề (${publishResult.summary?.totalSubThemes} chủ đề nhánh) cho Khối Nhà trẻ 2026–2027!`,
+  );
 }
 
 // Chạy trực tiếp nếu file được gọi từ CLI

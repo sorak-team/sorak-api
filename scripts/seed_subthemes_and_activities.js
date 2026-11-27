@@ -50,13 +50,16 @@ async function main() {
     include: { sub_themes: true },
   });
 
-  // 3. Seed sample goals in ClassThemeGoal for each class and theme if missing
+  // 3. Seed sample contents in ClassThemeContent for each class and theme if missing
   const classes = await prisma.class.findMany({
     where: { school_year_id: schoolYearId, deleted_at: null },
   });
 
   const availableGoals = await prisma.educationalGoal.findMany({
     where: { school_year_id: schoolYearId, deleted_at: null },
+    include: {
+      contents: { where: { deleted_at: null } },
+    },
   });
 
   console.log(`Available goals count: ${availableGoals.length}`);
@@ -65,23 +68,30 @@ async function main() {
     const classThemes = updatedThemes.filter((t) => t.age_group === cls.age_group);
 
     for (const th of classThemes) {
-      const existingGoals = await prisma.classThemeGoal.findMany({
+      const existingContents = await prisma.classThemeContent.findMany({
         where: { class_id: cls.class_id, theme_id: th.theme_id },
       });
 
-      if (existingGoals.length === 0 && availableGoals.length > 0) {
-        // Pick 4-6 goals across different domains
+      if (existingContents.length === 0 && availableGoals.length > 0) {
+        // Pick 4-6 goals across different domains and allocate their contents
         const goalsForClass = availableGoals.filter((g) => g.age_group === cls.age_group);
-        const selectedGoals = (goalsForClass.length > 0 ? goalsForClass : availableGoals).slice(0, 5);
+        const selectedGoals = (goalsForClass.length > 0 ? goalsForClass : availableGoals).slice(
+          0,
+          5,
+        );
 
         for (const g of selectedGoals) {
-          await prisma.classThemeGoal.create({
-            data: {
-              class_id: cls.class_id,
-              theme_id: th.theme_id,
-              goal_id: g.goal_id,
-            },
-          }).catch(() => {});
+          for (const cnt of g.contents || []) {
+            await prisma.classThemeContent
+              .create({
+                data: {
+                  class_id: cls.class_id,
+                  theme_id: th.theme_id,
+                  content_id: cnt.content_id,
+                },
+              })
+              .catch(() => {});
+          }
         }
       }
     }
@@ -152,8 +162,10 @@ async function main() {
   }
 
   const totalSubThemeActs = await prisma.subThemeActivity.count();
-  const totalClassGoals = await prisma.classThemeGoal.count();
-  console.log(`✓ Seeding finished! Total scheduled activities: ${totalSubThemeActs}, total goals: ${totalClassGoals}`);
+  const totalClassContents = await prisma.classThemeContent.count();
+  console.log(
+    `✓ Seeding finished! Total scheduled activities: ${totalSubThemeActs}, total allocated contents: ${totalClassContents}`,
+  );
 }
 
 main()
@@ -162,4 +174,3 @@ main()
     process.exit(1);
   })
   .finally(() => prisma.$disconnect());
-

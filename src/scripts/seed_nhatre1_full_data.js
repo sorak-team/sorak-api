@@ -1,6 +1,6 @@
 /**
  * seed_nhatre1_full_data.js
- * 
+ *
  * Chuẩn hóa 100% dữ liệu Khối Nhà trẻ theo Thông tư Bộ GD&ĐT (docs/BGD):
  * 1. 56 mục tiêu chính thức + 106 nội dung giáo dục (NDGD) theo 4 lĩnh vực:
  *    - PHYSICAL (Thể chất): MT 1 -> MT 23
@@ -46,7 +46,10 @@ const WEEK_DAYS = ['MONDAY', 'TUESDAY', 'WEDNESDAY', 'THURSDAY', 'FRIDAY'];
 function parseBgdGoals() {
   const filePath = path.resolve('..', 'docs', 'BGD', 'Kế hoạch Giao dục 2025-2026_extracted.txt');
   const content = fs.readFileSync(filePath, 'utf8');
-  const lines = content.split(/[\r\n]+/).map((l) => l.replace(/[\u0007]/g, '').trim()).filter(Boolean);
+  const lines = content
+    .split(/[\r\n]+/)
+    .map((l) => l.replace(/[\u0007]/g, '').trim())
+    .filter(Boolean);
 
   const start = lines.findIndex((l) => l.includes('1. Đối với trẻ 24 - 36 tháng tuổi'));
   const end = lines.findIndex((l) => l.includes('2. Đối với trẻ 3-4 tuổi'));
@@ -100,39 +103,48 @@ function getActivityTemplate(slot, contentTitle, goalTitle, themeName) {
         title: `Trò chuyện: ${contentTitle || goalTitle}`,
         objective: 'Trẻ vui vẻ chào cô, chào bố mẹ, cất dép và đồ dùng cá nhân đúng nơi quy định.',
         preparation: 'Phòng học thoáng mát, đồ chơi bày ngăn nắp tại các góc đón.',
-        procedure: 'Cô đón trẻ từ phụ huynh, quan sát thể trạng trẻ, hướng dẫn trẻ cất giày dép, trò chuyện nhẹ nhàng về chủ đề.',
+        procedure:
+          'Cô đón trẻ từ phụ huynh, quan sát thể trạng trẻ, hướng dẫn trẻ cất giày dép, trò chuyện nhẹ nhàng về chủ đề.',
         criteria: 'Trẻ vui vẻ vào lớp, không khóc nhè, biết chào cô.',
       };
     case 'MORNING_EXERCISE':
       return {
         title: `Khởi động với bài tập nhẹ nhàng (${themeName})`,
-        objective: 'Rèn luyện phản xạ hô hấp, vận động tay chân theo nhịp trống và hiệu lệnh của cô.',
+        objective:
+          'Rèn luyện phản xạ hô hấp, vận động tay chân theo nhịp trống và hiệu lệnh của cô.',
         preparation: 'Sân chơi sạch sẽ hoặc phòng nhóm rộng rãi, nhạc thể dục sôi động.',
-        procedure: 'Khởi động xoay cổ tay cổ chân; bài tập phát triển chung (hô hấp, tay, lưng/bụng, chân); hồi tĩnh đi dạo nhẹ nhàng.',
+        procedure:
+          'Khởi động xoay cổ tay cổ chân; bài tập phát triển chung (hô hấp, tay, lưng/bụng, chân); hồi tĩnh đi dạo nhẹ nhàng.',
         criteria: 'Trẻ tập trung, làm theo các động tác mẫu của cô.',
       };
     case 'DIRECTED_STUDY':
       return {
         title: `${contentTitle}`,
         objective: `Trẻ nhận biết, rèn luyện kỹ năng: ${goalTitle}.`,
-        preparation: 'Tranh ảnh, đồ dùng trực quan, học liệu sinh động phù hợp lứa tuổi 24-36 tháng.',
-        procedure: '1. Gợi mở tạo hứng thú bằng bài hát hoặc câu đố; 2. Cô làm mẫu, hướng dẫn trẻ thực hiện; 3. Cho từng trẻ và nhóm trẻ thực hành, cô quan sát hỗ trợ; 4. Nhận xét khen ngợi trẻ tích cực.',
+        preparation:
+          'Tranh ảnh, đồ dùng trực quan, học liệu sinh động phù hợp lứa tuổi 24-36 tháng.',
+        procedure:
+          '1. Gợi mở tạo hứng thú bằng bài hát hoặc câu đố; 2. Cô làm mẫu, hướng dẫn trẻ thực hiện; 3. Cho từng trẻ và nhóm trẻ thực hành, cô quan sát hỗ trợ; 4. Nhận xét khen ngợi trẻ tích cực.',
         criteria: 'Trẻ hào hứng tham gia, phát âm rõ ràng hoặc thực hiện được động tác mẫu.',
       };
     case 'CORNER_PLAY':
       return {
         title: `Góc bé chơi búp bê & góc ghép hình (${contentTitle})`,
         objective: 'Trẻ biết thao tác với đồ vật, bế em búp bê, xếp chồng khối gỗ, chơi cạnh bạn.',
-        preparation: 'Góc thao tác vai (búp bê, thìa, bát), góc xây dựng lắp ghép (khối gỗ to, hộp lồng).',
-        procedure: 'Cô giới thiệu các góc chơi, gợi ý vai chơi, cho trẻ tự chọn góc, cô đến từng góc hướng dẫn và chơi cùng trẻ.',
+        preparation:
+          'Góc thao tác vai (búp bê, thìa, bát), góc xây dựng lắp ghép (khối gỗ to, hộp lồng).',
+        procedure:
+          'Cô giới thiệu các góc chơi, gợi ý vai chơi, cho trẻ tự chọn góc, cô đến từng góc hướng dẫn và chơi cùng trẻ.',
         criteria: 'Trẻ không tranh giành đồ chơi, biết cất đồ chơi vào rổ khi hết giờ.',
       };
     case 'OUTDOOR_PLAY':
       return {
         title: `Quan sát thiên nhiên & TCVĐ (${contentTitle})`,
-        objective: 'Trẻ được hít thở không khí trong lành, quan sát cây cỏ hoa lá, vận động thoải mái.',
+        objective:
+          'Trẻ được hít thở không khí trong lành, quan sát cây cỏ hoa lá, vận động thoải mái.',
         preparation: 'Sân trường an toàn, bóng nhựa, phấn vẽ, bóng bay.',
-        procedure: '1. Cho trẻ quan sát cảnh vật sân trường; 2. Tổ chức trò chơi vận động nhẹ; 3. Chơi tự do với bóng và đồ chơi ngoài trời dưới sự giám sát của cô.',
+        procedure:
+          '1. Cho trẻ quan sát cảnh vật sân trường; 2. Tổ chức trò chơi vận động nhẹ; 3. Chơi tự do với bóng và đồ chơi ngoài trời dưới sự giám sát của cô.',
         criteria: 'Trẻ chạy nhảy vui tươi, an toàn, biết đi theo cô.',
       };
     case 'HYGIENE_MEAL_SLEEP':
@@ -140,15 +152,18 @@ function getActivityTemplate(slot, contentTitle, goalTitle, themeName) {
         title: `Chăm sóc vệ sinh, ăn trưa & ngủ trưa ngoan`,
         objective: 'Trẻ rèn thói quen rửa tay trước khi ăn, tự cầm thìa xúc cơm, ngủ đủ giấc trưa.',
         preparation: 'Bàn ghế ăn sạch sẽ, khăn lau tay ẩm, thìa bát cá nhân, giường nệm gối sạch.',
-        procedure: 'Hướng dẫn trẻ rửa tay, ngồi vào bàn ăn, cô động viên trẻ ăn hết suất, lau miệng sau ăn; ru trẻ ngủ trưa êm đềm.',
+        procedure:
+          'Hướng dẫn trẻ rửa tay, ngồi vào bàn ăn, cô động viên trẻ ăn hết suất, lau miệng sau ăn; ru trẻ ngủ trưa êm đềm.',
         criteria: 'Trẻ ăn hết khẩu phần, không ngậm cơm, ngủ ngoan từ 11:30 đến 14:00.',
       };
     case 'AFTERNOON_ACTIVITY':
       return {
         title: `Rèn nề nếp buổi chiều (${contentTitle})`,
-        objective: 'Trẻ ôn lại bài học buổi sáng, vận động nhẹ nhàng sau ngủ dậy, nghe cô đọc thơ kể chuyện.',
+        objective:
+          'Trẻ ôn lại bài học buổi sáng, vận động nhẹ nhàng sau ngủ dậy, nghe cô đọc thơ kể chuyện.',
         preparation: 'Sách tranh khổ to, đồ chơi lắp ráp, đồ dùng vệ sinh chiều.',
-        procedure: 'Đánh thức trẻ dậy, vận động nhẹ, cho trẻ ăn bữa xế chiều; tổ chức đọc thơ, hát hoặc cho trẻ chơi tự do tại các góc.',
+        procedure:
+          'Đánh thức trẻ dậy, vận động nhẹ, cho trẻ ăn bữa xế chiều; tổ chức đọc thơ, hát hoặc cho trẻ chơi tự do tại các góc.',
         criteria: 'Trẻ tỉnh táo, thoải mái, nề nếp sinh hoạt tốt.',
       };
     default:
@@ -185,7 +200,6 @@ async function main() {
 
   await prisma.subThemeActivity.deleteMany({ where: { class_id: { in: targetClassIds } } });
   await prisma.classThemeContent.deleteMany({ where: { class_id: { in: targetClassIds } } });
-  await prisma.classThemeGoal.deleteMany({ where: { class_id: { in: targetClassIds } } });
   await prisma.classThemePlan.deleteMany({ where: { class_id: { in: targetClassIds } } });
 
   // Xóa Master Activities, Contents, Goals cũ của NHA_TRE
@@ -273,7 +287,9 @@ async function main() {
     }
   }
 
-  console.log(`✅ Đã tạo thành công ${insertedGoalsMap.size} Mục tiêu chuẩn và ${createdActivities.length} Hoạt động mẫu.`);
+  console.log(
+    `✅ Đã tạo thành công ${insertedGoalsMap.size} Mục tiêu chuẩn và ${createdActivities.length} Hoạt động mẫu.`,
+  );
 
   // 3. CHUẨN HÓA ROSTER HỌC SINH LỚP NHÀ TRẺ 1 (14 BÉ)
   console.log('\n👶 Bước 3: Đồng bộ danh sách 14 học sinh lớp Nhà trẻ 1...');
@@ -330,7 +346,7 @@ async function main() {
     const s = studentsList[idx];
     if (!s.date_of_birth) {
       const month = String((idx % 11) + 1).padStart(2, '0');
-      const day = String((idx * 2) + 1).padStart(2, '0');
+      const day = String(idx * 2 + 1).padStart(2, '0');
       await prisma.student.update({
         where: { student_id: s.student_id },
         data: { date_of_birth: new Date(`2024-${month}-${day}T00:00:00.000Z`) },
@@ -358,25 +374,28 @@ async function main() {
     const isApprovedTheme = tIdx < 3; // CĐ 01, CĐ 02, CĐ 03 (hiện tại) -> BGH đã duyệt
     const isDraftNextTheme = tIdx === 3; // CĐ 04 -> Bản nháp kín slot để test
 
-    console.log(`\n  👉 CĐ 0${tIdx + 1}: "${th.name}" (${totalWeeks} tuần) - Trạng thái: ${isApprovedTheme ? 'USED (Đã phê duyệt)' : 'DRAFT (Bản nháp)'}`);
+    console.log(
+      `\n  👉 CĐ 0${tIdx + 1}: "${th.name}" (${totalWeeks} tuần) - Trạng thái: ${isApprovedTheme ? 'USED (Đã phê duyệt)' : 'DRAFT (Bản nháp)'}`,
+    );
 
     // Phân bổ 12 - 16 mục tiêu cho mỗi chủ đề
-    const allocatedGoals = allGoalsList.slice((tIdx * 14) % allGoalsList.length, ((tIdx + 1) * 14) % allGoalsList.length || allGoalsList.length);
-    for (const g of allocatedGoals) {
-      await prisma.classThemeGoal.upsert({
-        where: {
-          class_id_theme_id_goal_id: {
-            class_id: CLASS_ID,
-            theme_id: th.theme_id,
-            goal_id: g.goal_id,
-          },
-        },
-        update: {},
-        create: {
+    const allocatedGoals = allGoalsList.slice(
+      (tIdx * 14) % allGoalsList.length,
+      ((tIdx + 1) * 14) % allGoalsList.length || allGoalsList.length,
+    );
+    const allocatedGoalIds = allocatedGoals.map((g) => g.goal_id);
+    const contentsToAllocate = await prisma.educationalContent.findMany({
+      where: { goal_id: { in: allocatedGoalIds }, deleted_at: null },
+      select: { content_id: true },
+    });
+    if (contentsToAllocate.length > 0) {
+      await prisma.classThemeContent.createMany({
+        data: contentsToAllocate.map((c) => ({
           class_id: CLASS_ID,
           theme_id: th.theme_id,
-          goal_id: g.goal_id,
-        },
+          content_id: c.content_id,
+        })),
+        skipDuplicates: true,
       });
     }
 
@@ -439,22 +458,26 @@ async function main() {
         },
       },
       update: {
-        status: isApprovedTheme ? 'USED' : 'DRAFT',
+        status: isApprovedTheme ? 'APPROVED' : 'DRAFT',
         submitted_at: isApprovedTheme ? submitDate : null,
         submitted_by: isApprovedTheme ? TEACHER_ACCOUNT_ID : null,
         reviewed_at: isApprovedTheme ? reviewDate : null,
         reviewed_by: isApprovedTheme ? BGH_ACCOUNT_ID : null,
-        review_note: isApprovedTheme ? 'Kế hoạch đã được Ban Giám Hiệu thẩm định mục tiêu, cân đối thời khóa biểu và phê duyệt áp dụng.' : null,
+        review_note: isApprovedTheme
+          ? 'Kế hoạch đã được Ban Giám Hiệu thẩm định mục tiêu, cân đối thời khóa biểu và phê duyệt áp dụng.'
+          : null,
       },
       create: {
         class_id: CLASS_ID,
         theme_id: th.theme_id,
-        status: isApprovedTheme ? 'USED' : 'DRAFT',
+        status: isApprovedTheme ? 'APPROVED' : 'DRAFT',
         submitted_at: isApprovedTheme ? submitDate : null,
         submitted_by: isApprovedTheme ? TEACHER_ACCOUNT_ID : null,
         reviewed_at: isApprovedTheme ? reviewDate : null,
         reviewed_by: isApprovedTheme ? BGH_ACCOUNT_ID : null,
-        review_note: isApprovedTheme ? 'Kế hoạch đã được Ban Giám Hiệu thẩm định mục tiêu, cân đối thời khóa biểu và phê duyệt áp dụng.' : null,
+        review_note: isApprovedTheme
+          ? 'Kế hoạch đã được Ban Giám Hiệu thẩm định mục tiêu, cân đối thời khóa biểu và phê duyệt áp dụng.'
+          : null,
       },
     });
   }
@@ -544,8 +567,18 @@ async function main() {
   // 7. ĐÁNH GIÁ THÁNG (THÁNG 9 & THÁNG 10/2026)
   console.log('\n⭐ Bước 7: Tạo dữ liệu Đánh giá tháng (Sổ bé ngoan)...');
   const evaluationMonths = [
-    { month: 9, year: 2026, notes: 'Bé làm quen trường lớp nhanh, ngoan ngoãn, thích nghi tốt với nề nếp sinh hoạt ở nhà trẻ.' },
-    { month: 10, year: 2026, notes: 'Bé tự giác cầm thìa xúc cơm gọn gàng, tích cực tham gia các hoạt động chơi tập và vận động cùng bạn.' },
+    {
+      month: 9,
+      year: 2026,
+      notes:
+        'Bé làm quen trường lớp nhanh, ngoan ngoãn, thích nghi tốt với nề nếp sinh hoạt ở nhà trẻ.',
+    },
+    {
+      month: 10,
+      year: 2026,
+      notes:
+        'Bé tự giác cầm thìa xúc cơm gọn gàng, tích cực tham gia các hoạt động chơi tập và vận động cùng bạn.',
+    },
   ];
 
   let monthlyCount = 0;
@@ -610,4 +643,3 @@ main()
   .finally(async () => {
     await prisma.$disconnect();
   });
-

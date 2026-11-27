@@ -47,7 +47,9 @@ async function main() {
     }
   }
 
-  console.log(`✅ Đã cập nhật thành công ${updatedCount}/${assessments.length} bản ghi theo chuẩn WHO 100%!`);
+  console.log(
+    `✅ Đã cập nhật thành công ${updatedCount}/${assessments.length} bản ghi theo chuẩn WHO 100%!`,
+  );
   await prisma.$disconnect();
 }
 

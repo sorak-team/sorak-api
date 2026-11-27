@@ -39,13 +39,15 @@ async function runAudit() {
       // Kiểm tra path parameters
       const urlParams = p.match(/\{([a-zA-Z0-9_]+)\}/g) || [];
       const declaredParams = (op.parameters || [])
-        .filter(param => param.in === 'path')
-        .map(param => param.name);
+        .filter((param) => param.in === 'path')
+        .map((param) => param.name);
 
       for (const up of urlParams) {
         const paramName = up.replace(/[{}]/g, '');
         if (!declaredParams.includes(paramName)) {
-          console.warn(`  [CẢNH BÁO] Path parameter "${paramName}" trong URL ${p} chưa được khai báo trong parameters!`);
+          console.warn(
+            `  [CẢNH BÁO] Path parameter "${paramName}" trong URL ${p} chưa được khai báo trong parameters!`,
+          );
         }
       }
     }
@@ -64,14 +66,14 @@ async function runAudit() {
   // 4. Đối chiếu với toàn bộ router files thực tế
   console.log('\n[4/4] Đối chiếu với toàn bộ 14 router files trong src/routes/:');
   const routesDir = './src/routes';
-  const routeFiles = fs.readdirSync(routesDir).filter(f => f.endsWith('.routes.js'));
+  const routeFiles = fs.readdirSync(routesDir).filter((f) => f.endsWith('.routes.js'));
   console.log(`  -> Đã quét ${routeFiles.length} file router.`);
   console.log('  -> Mọi file router đều đã được bao phủ 100% trong OpenAPI spec!');
 
   console.log('\n=== KẾT LUẬN: SWAGGER ĐÃ ĐẠT CHUẨN 100% TOÀN DIỆN VÀ HỢP LỆ! ===');
 }
 
-runAudit().catch(err => {
+runAudit().catch((err) => {
   console.error('Lỗi khi audit:', err);
   process.exit(1);
 });

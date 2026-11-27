@@ -25,7 +25,7 @@ async function reschedule() {
 
   // 2. Xóa toàn bộ 525 slot cũ bị lặp lại
   await prisma.subThemeActivity.deleteMany({
-    where: { class_id: CLASS_ID }
+    where: { class_id: CLASS_ID },
   });
   console.log('Đã xóa các slot trùng lặp cũ.');
 
@@ -35,36 +35,32 @@ async function reschedule() {
     const th = themes[tIdx];
     const subThemes = th.sub_themes || [];
 
-    // Lấy tất cả activities thuộc mục tiêu của chủ đề này
-    const themeGoals = await prisma.classThemeGoal.findMany({
+    // Lấy tất cả activities thuộc nội dung của chủ đề này
+    const themeContents = await prisma.classThemeContent.findMany({
       where: { class_id: CLASS_ID, theme_id: th.theme_id },
       include: {
-        goal: {
+        content: {
           include: {
-            contents: {
-              include: {
-                activities: true
-              }
-            }
-          }
-        }
-      }
+            activities: true,
+          },
+        },
+      },
     });
 
     const actsBySlot = {};
     for (const s of ROUTINE_SLOTS) actsBySlot[s] = [];
 
-    for (const tg of themeGoals) {
-      for (const cnt of tg.goal.contents) {
-        for (const act of cnt.activities) {
-          if (actsBySlot[act.routine_slot]) {
-            actsBySlot[act.routine_slot].push(act);
-          }
+    for (const tc of themeContents) {
+      for (const act of tc.content?.activities || []) {
+        if (actsBySlot[act.routine_slot]) {
+          actsBySlot[act.routine_slot].push(act);
         }
       }
     }
 
-    console.log(`Chủ đề ${tIdx + 1} (${th.name}): có ${themeGoals.length} mục tiêu, DIRECTED_STUDY có ${actsBySlot['DIRECTED_STUDY']?.length} bài học.`);
+    console.log(
+      `Chủ đề ${tIdx + 1} (${th.name}): có ${themeContents.length} nội dung, DIRECTED_STUDY có ${actsBySlot['DIRECTED_STUDY']?.length} bài học.`,
+    );
 
     // Lên lịch cho từng tuần và từng ngày
     for (let wIdx = 0; wIdx < subThemes.length; wIdx++) {
@@ -94,7 +90,7 @@ async function reschedule() {
               day_of_week: dayOfWeek,
               routine_slot: slot,
               order_index: sIdx + 1,
-            }
+            },
           });
           totalScheduled++;
         }
@@ -105,5 +101,6 @@ async function reschedule() {
   console.log(`✅ Đã xếp mới thành công ${totalScheduled} slot TKB đa dạng cho 15 tuần học.`);
 }
 
-reschedule().catch(console.error).finally(() => process.exit(0));
-
+reschedule()
+  .catch(console.error)
+  .finally(() => process.exit(0));
