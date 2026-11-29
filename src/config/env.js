@@ -11,7 +11,6 @@ const schema = Joi.object({
   JWT_REFRESH_SECRET: Joi.string().min(32).required(),
   JWT_ACCESS_TTL: Joi.string().default('15m'),
   JWT_REFRESH_TTL: Joi.string().default('7d'),
-  TURNSTILE_SECRET_KEY: Joi.string().allow('', null).optional(),
   RESEND_API_KEY: Joi.string().allow('', null).optional(),
   EMAIL_FROM: Joi.string().default('Trường Mầm Non Hòn Tre <noreply@mamnonhontre.sorak.io.vn>'),
 
@@ -41,7 +40,6 @@ export const env = {
     .filter(Boolean),
 
   databaseUrl: value.DATABASE_URL,
-  turnstileSecret: value.TURNSTILE_SECRET_KEY || '',
   resendApiKey: value.RESEND_API_KEY || '',
   emailFrom: value.EMAIL_FROM || 'Trường Mầm Non Hòn Tre <noreply@mamnonhontre.sorak.io.vn>',
 
