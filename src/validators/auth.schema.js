@@ -20,7 +20,6 @@ export const loginSchema = Joi.object({
     .messages({
       'any.only': 'Vai trò không hợp lệ',
     }),
-  captchaToken: Joi.string().trim().allow('', null).optional(),
   rememberMe: Joi.boolean().default(true).optional(),
   isLinkingChild: Joi.boolean().optional(),
 })
@@ -75,7 +74,8 @@ export const resetPasswordSchema = Joi.object({
     .messages({
       'string.empty': 'Vui lòng nhập mật khẩu mới',
       'string.min': 'Mật khẩu mới phải tối thiểu 8 ký tự',
-      'string.pattern.base': 'Mật khẩu phải tối thiểu 8 ký tự, bao gồm ít nhất 1 chữ hoa, 1 chữ số và 1 ký tự đặc biệt',
+      'string.pattern.base':
+        'Mật khẩu phải tối thiểu 8 ký tự, bao gồm ít nhất 1 chữ hoa, 1 chữ số và 1 ký tự đặc biệt',
       'any.required': 'Vui lòng nhập mật khẩu mới',
     }),
 });
@@ -132,7 +132,8 @@ export const changePasswordSchema = Joi.object({
     .messages({
       'string.empty': 'Vui lòng nhập mật khẩu mới',
       'string.min': 'Mật khẩu mới phải tối thiểu 8 ký tự',
-      'string.pattern.base': 'Mật khẩu phải tối thiểu 8 ký tự, bao gồm ít nhất 1 chữ hoa, 1 chữ số và 1 ký tự đặc biệt',
+      'string.pattern.base':
+        'Mật khẩu phải tối thiểu 8 ký tự, bao gồm ít nhất 1 chữ hoa, 1 chữ số và 1 ký tự đặc biệt',
       'any.required': 'Vui lòng nhập mật khẩu mới',
     }),
 });

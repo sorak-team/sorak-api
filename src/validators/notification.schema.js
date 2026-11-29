@@ -20,8 +20,14 @@ export const createBroadcastSchema = Joi.object({
       'any.required': 'Phạm vi gửi là bắt buộc',
     }),
   targetGrade: Joi.string().allow('', null).optional(),
-  targetClassIds: Joi.array().items(Joi.alternatives().try(Joi.string(), Joi.number())).default([]).optional(),
-  targetAccountIds: Joi.array().items(Joi.alternatives().try(Joi.string(), Joi.number())).default([]).optional(),
+  targetClassIds: Joi.array()
+    .items(Joi.alternatives().try(Joi.string(), Joi.number()))
+    .default([])
+    .optional(),
+  targetAccountIds: Joi.array()
+    .items(Joi.alternatives().try(Joi.string(), Joi.number()))
+    .default([])
+    .optional(),
   scheduledAt: Joi.date().iso().allow(null).optional().messages({
     'date.format': 'Thời gian lên lịch phải đúng định dạng ISO',
   }),
@@ -49,4 +55,3 @@ export const updateBroadcastSchema = Joi.object({
   scheduledAt: Joi.date().iso().allow(null).optional(),
   attachments: Joi.array().items(Joi.string()).optional(),
 });
-
