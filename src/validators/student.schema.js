@@ -1,5 +1,43 @@
 import Joi from 'joi';
 
+const addMonths = (date, months) => {
+  return new Date(date.getFullYear(), date.getMonth() + months, date.getDate());
+};
+
+const addYears = (date, years) => {
+  return new Date(date.getFullYear() + years, date.getMonth(), date.getDate());
+};
+
+const validateStudentEnrollmentDate = (value, helpers) => {
+  if (!value) return value;
+  const d = new Date(value);
+  if (isNaN(d.getTime())) return value;
+  const now = new Date();
+  const today = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+  const enrollOnly = new Date(d.getFullYear(), d.getMonth(), d.getDate());
+  if (enrollOnly > today) {
+    return helpers.message('Ngày nhập học không được lớn hơn ngày hiện tại.');
+  }
+  return value;
+};
+
+const validateStudentDatesRelation = (obj, helpers) => {
+  if (!obj?.dateOfBirth || !obj?.enrollmentDate) return obj;
+  const dob = new Date(obj.dateOfBirth);
+  const enroll = new Date(obj.enrollmentDate);
+  if (!isNaN(dob.getTime()) && !isNaN(enroll.getTime())) {
+    const dobDateOnly = new Date(dob.getFullYear(), dob.getMonth(), dob.getDate());
+    const enrollDateOnly = new Date(enroll.getFullYear(), enroll.getMonth(), enroll.getDate());
+    if (enrollDateOnly < addMonths(dobDateOnly, 24)) {
+      return helpers.message('Ngày nhập học phải sau ngày sinh ít nhất 24 tháng.');
+    }
+    if (enrollDateOnly > addYears(dobDateOnly, 9)) {
+      return helpers.message('Độ tuổi nhập học mầm non phải từ 24 tháng đến 9 tuổi.');
+    }
+  }
+  return obj;
+};
+
 const parentItemSchema = Joi.object({
   fullName: Joi.string().trim().min(2).max(150).required().messages({
     'string.empty': 'Họ và tên phụ huynh không được để trống',
@@ -73,7 +111,7 @@ export const createStudentSchema = Joi.object({
   status: Joi.string()
     .valid('STUDYING', 'RESERVED', 'TRANSFERRED', 'DROPPED_OUT', 'GRADUATED')
     .default('STUDYING'),
-  enrollmentDate: Joi.date().iso().min('2000-01-01').required().messages({
+  enrollmentDate: Joi.date().iso().min('2000-01-01').custom(validateStudentEnrollmentDate).required().messages({
     'date.base': 'Ngày nhập học không đúng định dạng',
     'date.min': 'Ngày nhập học tối thiểu từ năm 2000 (từ ngày 01/01/2000 trở đi)',
     'any.required': 'Ngày nhập học là bắt buộc',
@@ -93,17 +131,12 @@ export const createStudentSchema = Joi.object({
   enrolledAt: Joi.date().iso().optional(),
 
   // Parents / Guardians array
-  parents: Joi.array()
-    .items(parentItemSchema)
-    .min(1)
-    .max(2)
-    .required()
-    .messages({
-      'array.min': 'Vui lòng bổ sung ít nhất một phụ huynh/người giám hộ trước khi tạo học sinh.',
-      'array.max': 'Mỗi học sinh chỉ có tối đa 2 phụ huynh/người giám hộ.',
-      'any.required': 'Vui lòng bổ sung ít nhất một phụ huynh/người giám hộ trước khi tạo học sinh.',
-    }),
-});
+  parents: Joi.array().items(parentItemSchema).min(1).max(2).required().messages({
+    'array.min': 'Vui lòng bổ sung ít nhất một phụ huynh/người giám hộ trước khi tạo học sinh.',
+    'array.max': 'Mỗi học sinh chỉ có tối đa 2 phụ huynh/người giám hộ.',
+    'any.required': 'Vui lòng bổ sung ít nhất một phụ huynh/người giám hộ trước khi tạo học sinh.',
+  }),
+}).custom(validateStudentDatesRelation);
 
 export const updateStudentSchema = Joi.object({
   fullName: Joi.string()
@@ -133,7 +166,7 @@ export const updateStudentSchema = Joi.object({
   status: Joi.string()
     .valid('STUDYING', 'RESERVED', 'TRANSFERRED', 'DROPPED_OUT', 'GRADUATED')
     .optional(),
-  enrollmentDate: Joi.date().iso().min('2000-01-01').optional().messages({
+  enrollmentDate: Joi.date().iso().min('2000-01-01').custom(validateStudentEnrollmentDate).optional().messages({
     'date.base': 'Ngày nhập học không đúng định dạng',
     'date.min': 'Ngày nhập học tối thiểu từ năm 2000 (từ ngày 01/01/2000 trở đi)',
   }),
@@ -151,16 +184,11 @@ export const updateStudentSchema = Joi.object({
     .optional(),
 
   // Parents / Guardians array
-  parents: Joi.array()
-    .items(parentItemSchema)
-    .min(1)
-    .max(2)
-    .optional()
-    .messages({
-      'array.min': 'Vui lòng bổ sung ít nhất một phụ huynh/người giám hộ trước khi lưu học sinh.',
-      'array.max': 'Mỗi học sinh chỉ có tối đa 2 phụ huynh/người giám hộ.',
-    }),
-});
+  parents: Joi.array().items(parentItemSchema).min(1).max(2).optional().messages({
+    'array.min': 'Vui lòng bổ sung ít nhất một phụ huynh/người giám hộ trước khi lưu học sinh.',
+    'array.max': 'Mỗi học sinh chỉ có tối đa 2 phụ huynh/người giám hộ.',
+  }),
+}).custom(validateStudentDatesRelation);
 
 export const queryStudentSchema = Joi.object({
   page: Joi.number().integer().min(1).default(1),

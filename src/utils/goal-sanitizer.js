@@ -84,7 +84,10 @@ export function cleanGoalTitle(goalCode, title, ageGroup) {
     if (result.includes('?m nh?c') || result.includes('t?o h?nh')) {
       return 'Trẻ thể hiện cảm xúc và ý tưởng thông qua âm nhạc, tạo hình.';
     }
-    if (result.includes('tham gia') && (result.includes('nhi?m v?') || result.includes('ch? đ?ng'))) {
+    if (
+      result.includes('tham gia') &&
+      (result.includes('nhi?m v?') || result.includes('ch? đ?ng'))
+    ) {
       return 'Trẻ chủ động tham gia, phối hợp với bạn và cố gắng hoàn thành nhiệm vụ được giao.';
     }
     if (result.includes('bi?u c?m') || result.includes('đ?ng dao')) {
@@ -120,11 +123,14 @@ export function cleanGoalTitle(goalCode, title, ageGroup) {
   // If title has corrupted question marks or is missing, look up standard goal text
   if (!result || result.includes('?')) {
     if (ag.includes('MAM')) {
-      if (MAM_STANDARD_GOALS[norm] || MAM_STANDARD_GOALS[compactNorm]) return MAM_STANDARD_GOALS[norm] || MAM_STANDARD_GOALS[compactNorm];
+      if (MAM_STANDARD_GOALS[norm] || MAM_STANDARD_GOALS[compactNorm])
+        return MAM_STANDARD_GOALS[norm] || MAM_STANDARD_GOALS[compactNorm];
     } else if (ag.includes('CHOI')) {
-      if (CHOI_STANDARD_GOALS[norm] || CHOI_STANDARD_GOALS[compactNorm]) return CHOI_STANDARD_GOALS[norm] || CHOI_STANDARD_GOALS[compactNorm];
+      if (CHOI_STANDARD_GOALS[norm] || CHOI_STANDARD_GOALS[compactNorm])
+        return CHOI_STANDARD_GOALS[norm] || CHOI_STANDARD_GOALS[compactNorm];
     } else if (ag.includes('LA')) {
-      if (LA_STANDARD_GOALS[norm] || LA_STANDARD_GOALS[compactNorm]) return LA_STANDARD_GOALS[norm] || LA_STANDARD_GOALS[compactNorm];
+      if (LA_STANDARD_GOALS[norm] || LA_STANDARD_GOALS[compactNorm])
+        return LA_STANDARD_GOALS[norm] || LA_STANDARD_GOALS[compactNorm];
     }
 
     if (NHA_TRE_STANDARD_GOALS[norm] || NHA_TRE_STANDARD_GOALS[compactNorm]) {

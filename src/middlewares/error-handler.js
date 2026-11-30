@@ -45,7 +45,9 @@ export function errorHandler(err, req, res, _next) {
     if (err.code === 'P2002') {
       status = 409;
       code = 'DUPLICATE_KEY';
-      const target = Array.isArray(err.meta?.target) ? err.meta.target.join(', ') : String(err.meta?.target || '');
+      const target = Array.isArray(err.meta?.target)
+        ? err.meta.target.join(', ')
+        : String(err.meta?.target || '');
       if (target.includes('employee_code')) {
         message = 'Mã giáo viên đã tồn tại trên hệ thống';
       } else if (target.includes('citizen_id')) {
@@ -70,7 +72,11 @@ export function errorHandler(err, req, res, _next) {
       message = 'Lỗi xử lý dữ liệu. Vui lòng kiểm tra lại thông tin hoặc thử lại sau.';
     }
   } else if (err instanceof Error) {
-    if (err.name?.includes('Prisma') || err.message?.includes('prisma.') || err.message?.includes('Invalid `prisma.')) {
+    if (
+      err.name?.includes('Prisma') ||
+      err.message?.includes('prisma.') ||
+      err.message?.includes('Invalid `prisma.')
+    ) {
       status = 500;
       code = 'INTERNAL_ERROR';
       message = 'Đã có lỗi xảy ra trong quá trình xử lý. Vui lòng thử lại sau.';

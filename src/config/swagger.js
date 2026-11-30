@@ -49,4 +49,3 @@ export function setupSwagger(app) {
 
   logger.info('Swagger UI initialized at /docs and /docs.json');
 }
-

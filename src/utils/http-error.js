@@ -27,4 +27,3 @@ export const Forbidden = createHttpError(403, 'FORBIDDEN', 'Không có quyền t
 export const NotFound = createHttpError(404, 'NOT_FOUND', 'Không tìm thấy tài nguyên');
 export const Conflict = createHttpError(409, 'CONFLICT', 'Dữ liệu đã tồn tại hoặc xung đột');
 export const Locked = createHttpError(423, 'ACCOUNT_LOCKED', 'Tài khoản đã bị khóa');
-

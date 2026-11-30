@@ -68,10 +68,10 @@ export const queryStudentPoolSchema = Joi.object({
 
 export const assignTeacherToClassSchema = Joi.object({
   teacherId: Joi.alternatives().try(Joi.number().integer(), Joi.string()).optional(),
-  teacherIds: Joi.array().items(Joi.alternatives().try(Joi.number().integer(), Joi.string())).optional(),
+  teacherIds: Joi.array()
+    .items(Joi.alternatives().try(Joi.number().integer(), Joi.string()))
+    .optional(),
   isPrimary: Joi.boolean().optional(),
   assignedAt: Joi.date().iso().optional(),
   classId: Joi.alternatives().try(Joi.number().integer(), Joi.string()).optional(),
 }).or('teacherId', 'teacherIds');
-
-

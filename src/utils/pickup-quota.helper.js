@@ -65,7 +65,11 @@ export function getDatesInRange(startDate, endDate) {
  * - blockedDates (dates that have reached or exceeded maxAllowedPerDay)
  * - dateUsage (map of date -> usage info)
  */
-export async function getStudentPickupQuotaInfo(prisma, studentId, { startDate, endDate, excludeAuthId } = {}) {
+export async function getStudentPickupQuotaInfo(
+  prisma,
+  studentId,
+  { startDate, endDate, excludeAuthId } = {},
+) {
   const sId = typeof studentId === 'bigint' ? studentId : BigInt(studentId);
 
   // 1. Count active parents
@@ -84,7 +88,9 @@ export async function getStudentPickupQuotaInfo(prisma, studentId, { startDate, 
 
   if (excludeAuthId) {
     try {
-      const isUuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(String(excludeAuthId));
+      const isUuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(
+        String(excludeAuthId),
+      );
       if (isUuid) {
         where.public_id = { not: String(excludeAuthId) };
       } else {
@@ -220,7 +226,11 @@ export async function getStudentPickupQuotaInfo(prisma, studentId, { startDate, 
  * Validate that for the given date range [startDate, endDate], no single day exceeds quota.
  * Throws BadRequest with specific error details if quota is exceeded.
  */
-export async function validatePickupQuota(prisma, studentId, { startDate, endDate, excludeAuthId } = {}) {
+export async function validatePickupQuota(
+  prisma,
+  studentId,
+  { startDate, endDate, excludeAuthId } = {},
+) {
   const startIso = toIsoDateKey(startDate);
   const endIso = toIsoDateKey(endDate);
 
@@ -246,7 +256,9 @@ export async function validatePickupQuota(prisma, studentId, { startDate, endDat
   });
 
   if (quotaInfo.isTodayDismissed && startIso <= todayIso && endIso >= todayIso) {
-    throw BadRequest('Học sinh đã được hoàn tất đón trong ngày hôm nay, không thể tạo đơn ủy quyền đón cho hôm nay.');
+    throw BadRequest(
+      'Học sinh đã được hoàn tất đón trong ngày hôm nay, không thể tạo đơn ủy quyền đón cho hôm nay.',
+    );
   }
 
   const requestedDates = getDatesInRange(startIso, endIso);
@@ -264,16 +276,15 @@ export async function validatePickupQuota(prisma, studentId, { startDate, endDat
     if (offendingDates.length === 1) {
       const off = offendingDates[0];
       throw BadRequest(
-        `Ngày ${off.displayDate} đã đạt tối đa số người ủy quyền đón (${off.currentCount}/${off.maxAllowed} người do ${parentNote}). Vui lòng chọn ngày khác.`
+        `Ngày ${off.displayDate} đã đạt tối đa số người ủy quyền đón (${off.currentCount}/${off.maxAllowed} người do ${parentNote}). Vui lòng chọn ngày khác.`,
       );
     } else {
       const datesListStr = offendingDates.map((o) => o.displayDate).join(', ');
       throw BadRequest(
-        `Các ngày [${datesListStr}] trong khoảng thời gian đã chọn đã đạt tối đa số người ủy quyền đón (${quotaInfo.maxAllowedPerDay}/${quotaInfo.maxAllowedPerDay} người do ${parentNote}). Vui lòng chọn khoảng thời gian khác.`
+        `Các ngày [${datesListStr}] trong khoảng thời gian đã chọn đã đạt tối đa số người ủy quyền đón (${quotaInfo.maxAllowedPerDay}/${quotaInfo.maxAllowedPerDay} người do ${parentNote}). Vui lòng chọn khoảng thời gian khác.`,
       );
     }
   }
 
   return quotaInfo;
 }
-

@@ -11,12 +11,17 @@ export const createSchoolYearSchema = Joi.object({
     'date.base': 'Ngày bắt đầu không đúng định dạng ngày tháng (YYYY-MM-DD)',
     'any.required': 'Ngày bắt đầu năm học là bắt buộc',
   }),
-  semester1EndDate: Joi.date().iso().greater(Joi.ref('startDate')).less(Joi.ref('endDate')).required().messages({
-    'date.base': 'Ngày kết thúc học kỳ 1 không đúng định dạng ngày tháng (YYYY-MM-DD)',
-    'date.greater': 'Ngày kết thúc học kỳ 1 phải diễn ra sau ngày bắt đầu năm học',
-    'date.less': 'Ngày kết thúc học kỳ 1 phải diễn ra trước ngày kết thúc năm học',
-    'any.required': 'Ngày kết thúc học kỳ 1 là bắt buộc',
-  }),
+  semester1EndDate: Joi.date()
+    .iso()
+    .greater(Joi.ref('startDate'))
+    .less(Joi.ref('endDate'))
+    .required()
+    .messages({
+      'date.base': 'Ngày kết thúc học kỳ 1 không đúng định dạng ngày tháng (YYYY-MM-DD)',
+      'date.greater': 'Ngày kết thúc học kỳ 1 phải diễn ra sau ngày bắt đầu năm học',
+      'date.less': 'Ngày kết thúc học kỳ 1 phải diễn ra trước ngày kết thúc năm học',
+      'any.required': 'Ngày kết thúc học kỳ 1 là bắt buộc',
+    }),
   endDate: Joi.date().iso().greater(Joi.ref('startDate')).required().messages({
     'date.base': 'Ngày kết thúc không đúng định dạng ngày tháng (YYYY-MM-DD)',
     'date.greater': 'Ngày kết thúc phải diễn ra sau ngày bắt đầu',
@@ -66,4 +71,3 @@ export const createHolidaySchema = Joi.object({
   makeupDate: Joi.date().iso().allow(null, '').optional(),
   copyActivities: Joi.boolean().default(true).optional(),
 });
-

@@ -1,6 +1,7 @@
 import cron from 'node-cron';
 import prisma from '../config/prisma.js';
 import logger from '../utils/logger.js';
+import classService from '../services/class.service.js';
 
 /**
  * Clean up expired and revoked refresh tokens, plus expired OTPs.
@@ -33,10 +34,7 @@ export async function runCleanupJob() {
       }),
       prisma.otpVerification.deleteMany({
         where: {
-          OR: [
-            { expires_at: { lt: otpCutoff } },
-            { is_used: true, created_at: { lt: otpCutoff } },
-          ],
+          OR: [{ expires_at: { lt: otpCutoff } }, { is_used: true, created_at: { lt: otpCutoff } }],
         },
       }),
     ]);
@@ -46,10 +44,7 @@ export async function runCleanupJob() {
       where: {
         is_active: true,
         session: {
-          OR: [
-            { is_revoked: true },
-            { expires_at: { lt: new Date() } },
-          ],
+          OR: [{ is_revoked: true }, { expires_at: { lt: new Date() } }],
         },
       },
       data: { is_active: false },
@@ -58,48 +53,10 @@ export async function runCleanupJob() {
     if (deletedTokens.count > 0 || deletedOtps.count > 0) {
       logger.info(
         { deletedTokens: deletedTokens.count, deletedOtps: deletedOtps.count },
-        '🧹 Scheduled cleanup job completed: purged stale records'
+        '🧹 Scheduled cleanup job completed: purged stale records',
       );
     } else {
       logger.debug('🧹 Scheduled cleanup job ran: no stale records to purge');
-    }
-
-    // Tester #6: Loại học sinh Nguyễn Gia Nguyên (HS26026) chưa phân lớp ra khỏi lớp Lá 1
-    try {
-      const nguyenStudent = await prisma.student.findFirst({
-        where: {
-          OR: [{ student_code: 'HS26026' }, { full_name: 'Nguyễn Gia Nguyên' }],
-          deleted_at: null,
-        },
-      });
-      if (nguyenStudent) {
-        const la1Classes = await prisma.class.findMany({
-          where: { name: { contains: 'Lá 1' }, deleted_at: null },
-        });
-        const la1Ids = la1Classes.map((c) => c.class_id);
-        if (la1Ids.length > 0) {
-          await prisma.studentEnrollment.deleteMany({
-            where: {
-              student_id: nguyenStudent.student_id,
-              class_id: { in: la1Ids },
-            },
-          });
-          await prisma.attendance.deleteMany({
-            where: {
-              student_id: nguyenStudent.student_id,
-              class_id: { in: la1Ids },
-            },
-          });
-          await prisma.dailyAssessment.deleteMany({
-            where: {
-              student_id: nguyenStudent.student_id,
-            },
-          });
-          logger.info('🧹 Removed student HS26026 from class Lá 1 successfully');
-        }
-      }
-    } catch (e) {
-      logger.warn({ err: e }, 'Could not run student cleanup for HS26026');
     }
 
     return { deletedTokens: deletedTokens.count, deletedOtps: deletedOtps.count };
@@ -138,7 +95,9 @@ export async function runScheduledBroadcastJob() {
             },
           },
         });
-        logger.info(`⏰ Scheduled announcement [${notif.title}] reached scheduled time, dispatched.`);
+        logger.info(
+          `⏰ Scheduled announcement [${notif.title}] reached scheduled time, dispatched.`,
+        );
       }
     }
   } catch (err) {
@@ -155,9 +114,24 @@ export function initJobs() {
   runCleanupJob().catch((err) => {
     logger.warn({ err }, 'Initial cleanup job on startup encountered an error');
   });
+  classService.applyDueClassTransfers().catch((err) => {
+    logger.warn({ err }, 'Initial due class transfers check failed');
+  });
+
+  // Schedule daily class transfer execution at 00:05 AM
+  const transferTask = cron.schedule('5 0 * * *', async () => {
+    try {
+      const count = await classService.applyDueClassTransfers();
+      if (count > 0) {
+        logger.info({ count }, '🎒 Applied scheduled Monday class transfers');
+      }
+    } catch (err) {
+      logger.warn({ error: err.message }, 'Failed running scheduled class transfers job');
+    }
+  });
 
   // Schedule daily cleanup at 03:00 AM server time
-  const task = cron.schedule('0 3 * * *', async () => {
+  const cleanupTask = cron.schedule('0 3 * * *', async () => {
     logger.info('⏰ Running daily database cleanup job...');
     try {
       await runCleanupJob();
@@ -167,7 +141,7 @@ export function initJobs() {
   });
 
   // Schedule checking due broadcast notifications every minute
-  cron.schedule('* * * * *', async () => {
+  const broadcastTask = cron.schedule('* * * * *', async () => {
     try {
       await runScheduledBroadcastJob();
     } catch {
@@ -176,5 +150,11 @@ export function initJobs() {
   });
 
   logger.info('🕒 Scheduled jobs initialized: Daily cleanup task & Broadcast scheduler active');
-  return task;
+  return {
+    stop() {
+      transferTask.stop();
+      cleanupTask.stop();
+      broadcastTask.stop();
+    },
+  };
 }

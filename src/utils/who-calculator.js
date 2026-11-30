@@ -1,4 +1,5 @@
 import { calculateAll } from '@pedi-growth/core';
+import logger from './logger.js';
 
 /**
  * WHO Child Growth Standards Calculator (0–72 months)
@@ -19,7 +20,7 @@ export async function calculateWhoAssessment({
   const w = Number(weight);
   if (!h || !w || h <= 0 || w <= 0) return null;
 
-  const bmi = Number((w / ((h / 100) ** 2)).toFixed(2));
+  const bmi = Number((w / (h / 100) ** 2).toFixed(2));
   const isMale = gender === 'MALE' || gender === 'Nam' || gender === 'male' || gender === 'Trai';
   const sex = isMale ? 'male' : 'female';
 
@@ -157,7 +158,7 @@ export async function calculateWhoAssessment({
       },
     };
   } catch (err) {
-    console.error('Error calculating WHO assessment:', err);
+    logger.error({ err }, 'Error calculating WHO assessment');
     return {
       bmi,
       zscores: {
@@ -237,7 +238,8 @@ export function getClassificationFromZScores({ heightZ, weightZ, bmiZ, bmiVal })
 
   if (bz == null && hz == null && wz == null && bmiVal != null) {
     const num = Number(bmiVal);
-    if (num < 13.5) return { label: 'Suy dinh dưỡng / Nhẹ cân', color: 'amber', status: 'UNDERWEIGHT' };
+    if (num < 13.5)
+      return { label: 'Suy dinh dưỡng / Nhẹ cân', color: 'amber', status: 'UNDERWEIGHT' };
     if (num > 19.5) return { label: 'Thừa cân / Béo phì', color: 'rose', status: 'OBESE' };
     if (num > 17.5) return { label: 'Nguy cơ thừa cân', color: 'amber', status: 'RISK_OVERWEIGHT' };
   }

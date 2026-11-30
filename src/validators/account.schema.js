@@ -25,7 +25,8 @@ export const createAccountSchema = Joi.object({
     .default('Sorak@2026')
     .messages({
       'string.min': 'Mật khẩu phải tối thiểu 8 ký tự',
-      'string.pattern.base': 'Mật khẩu phải tối thiểu 8 ký tự, bao gồm ít nhất 1 chữ hoa, 1 chữ số và 1 ký tự đặc biệt',
+      'string.pattern.base':
+        'Mật khẩu phải tối thiểu 8 ký tự, bao gồm ít nhất 1 chữ hoa, 1 chữ số và 1 ký tự đặc biệt',
     }),
   role: Joi.string()
     .valid('PRINCIPAL_BGH', 'ADMIN_BGH', 'TEACHER_GV', 'PARENT_PH')
@@ -82,7 +83,7 @@ export const resetPasswordSchema = Joi.object({
     .optional()
     .messages({
       'string.min': 'Mật khẩu phải tối thiểu 8 ký tự',
-      'string.pattern.base': 'Mật khẩu phải tối thiểu 8 ký tự, bao gồm ít nhất 1 chữ hoa, 1 chữ số và 1 ký tự đặc biệt',
+      'string.pattern.base':
+        'Mật khẩu phải tối thiểu 8 ký tự, bao gồm ít nhất 1 chữ hoa, 1 chữ số và 1 ký tự đặc biệt',
     }),
 });
-

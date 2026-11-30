@@ -10,8 +10,7 @@ const REFRESH_COOKIE_NAME = 'sorak_refresh';
 export async function authMiddleware(req, res, next) {
   // Authorization header takes precedence over cookie so multi-child account switching works seamlessly
   const token =
-    req.headers.authorization?.replace(/^Bearer\s+/i, '').trim() ||
-    req.cookies?.[ACCESS_COOKIE];
+    req.headers.authorization?.replace(/^Bearer\s+/i, '').trim() || req.cookies?.[ACCESS_COOKIE];
 
   if (!token) {
     return next(Unauthorized('Missing access token'));
@@ -69,7 +68,9 @@ export async function authMiddleware(req, res, next) {
         select: { is_revoked: true, expires_at: true },
       });
       if (!session || session.is_revoked || session.expires_at < new Date()) {
-        const err = Unauthorized('Phiên đăng nhập đã bị vô hiệu hóa hoặc đăng xuất từ thiết bị khác.');
+        const err = Unauthorized(
+          'Phiên đăng nhập đã bị vô hiệu hóa hoặc đăng xuất từ thiết bị khác.',
+        );
         err.code = 'SESSION_REVOKED';
         return next(err);
       }
@@ -83,7 +84,9 @@ export async function authMiddleware(req, res, next) {
     };
     next();
   } catch (err) {
-    if (['ROLE_CHANGED', 'ACCOUNT_LOCKED', 'PASSWORD_CHANGED', 'SESSION_REVOKED'].includes(err.code)) {
+    if (
+      ['ROLE_CHANGED', 'ACCOUNT_LOCKED', 'PASSWORD_CHANGED', 'SESSION_REVOKED'].includes(err.code)
+    ) {
       return next(err);
     }
     next(Unauthorized('Invalid or expired token'));
@@ -164,4 +167,3 @@ export async function flexibleDeviceTokenAuth(req, res, next) {
     return next(err);
   }
 }
-

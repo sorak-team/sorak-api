@@ -5,18 +5,18 @@ import ExcelJS from 'exceljs';
  */
 
 export const EXCEL_COLORS = {
-  PRIMARY_HEADER: '1E40AF',   // Sorak Deep Blue
+  PRIMARY_HEADER: '1E40AF', // Sorak Deep Blue
   SECONDARY_HEADER: '3B82F6', // Blue Accent
-  SUB_HEADER: 'E0E7FF',       // Light Indigo
-  ZEBRA_ROW: 'F9FAFB',        // Light Gray
-  BORDER: 'D1D5DB',           // Cool Gray Border
-  TEXT_MAIN: '111827',        // Gray 900
-  TEXT_MUTED: '6B7280',       // Gray 500
-  SUCCESS_BG: 'DEF7EC',       // Light Green
-  SUCCESS_TEXT: '03543F',     // Dark Green
-  ERROR_BG: 'FDE8E8',         // Light Red
-  ERROR_TEXT: '9B1C1C',       // Dark Red
-  WARNING_BG: 'FEF08A',       // Light Yellow
+  SUB_HEADER: 'E0E7FF', // Light Indigo
+  ZEBRA_ROW: 'F9FAFB', // Light Gray
+  BORDER: 'D1D5DB', // Cool Gray Border
+  TEXT_MAIN: '111827', // Gray 900
+  TEXT_MUTED: '6B7280', // Gray 500
+  SUCCESS_BG: 'DEF7EC', // Light Green
+  SUCCESS_TEXT: '03543F', // Dark Green
+  ERROR_BG: 'FDE8E8', // Light Red
+  ERROR_TEXT: '9B1C1C', // Dark Red
+  WARNING_BG: 'FEF08A', // Light Yellow
 };
 
 /**
@@ -40,7 +40,10 @@ export function createStandardWorkbook(sheetName = 'Sheet1') {
 /**
  * Adds an official School Header Banner
  */
-export function addSchoolHeaderBanner(worksheet, { title, subtitle, schoolYearName, totalCols = 10 }) {
+export function addSchoolHeaderBanner(
+  worksheet,
+  { title, subtitle, schoolYearName, totalCols = 10 },
+) {
   // Line 1: School Name
   const row1 = worksheet.addRow(['TRƯỜNG MẦM NON HÒN TRE · SORAK']);
   worksheet.mergeCells(1, 1, 1, totalCols);
@@ -51,7 +54,12 @@ export function addSchoolHeaderBanner(worksheet, { title, subtitle, schoolYearNa
   // Line 2: Main Document Title
   const row2 = worksheet.addRow([title.toUpperCase()]);
   worksheet.mergeCells(2, 1, 2, totalCols);
-  row2.getCell(1).font = { name: 'Segoe UI', size: 15, bold: true, color: { argb: `FF${EXCEL_COLORS.PRIMARY_HEADER}` } };
+  row2.getCell(1).font = {
+    name: 'Segoe UI',
+    size: 15,
+    bold: true,
+    color: { argb: `FF${EXCEL_COLORS.PRIMARY_HEADER}` },
+  };
   row2.getCell(1).alignment = { horizontal: 'center', vertical: 'middle' };
   row2.height = 32;
 
@@ -60,11 +68,18 @@ export function addSchoolHeaderBanner(worksheet, { title, subtitle, schoolYearNa
     schoolYearName ? `Niên khóa: ${schoolYearName}` : null,
     subtitle || null,
     `Ngày xuất: ${new Date().toLocaleDateString('vi-VN')}`,
-  ].filter(Boolean).join('  |  ');
+  ]
+    .filter(Boolean)
+    .join('  |  ');
 
   const row3 = worksheet.addRow([subText]);
   worksheet.mergeCells(3, 1, 3, totalCols);
-  row3.getCell(1).font = { name: 'Segoe UI', size: 10, italic: true, color: { argb: `FF${EXCEL_COLORS.TEXT_MUTED}` } };
+  row3.getCell(1).font = {
+    name: 'Segoe UI',
+    size: 10,
+    italic: true,
+    color: { argb: `FF${EXCEL_COLORS.TEXT_MUTED}` },
+  };
   row3.getCell(1).alignment = { horizontal: 'center', vertical: 'middle' };
   row3.height = 20;
 
@@ -264,7 +279,12 @@ export async function buildImportTemplateWorkbook({
 
   const guideTitle = guideSheet.addRow(['HƯỚNG DẪN NHẬP DỮ LIỆU CHUẨN']);
   guideSheet.mergeCells(1, 1, 1, 3);
-  guideTitle.getCell(1).font = { name: 'Segoe UI', size: 14, bold: true, color: { argb: `FF${EXCEL_COLORS.PRIMARY_HEADER}` } };
+  guideTitle.getCell(1).font = {
+    name: 'Segoe UI',
+    size: 14,
+    bold: true,
+    color: { argb: `FF${EXCEL_COLORS.PRIMARY_HEADER}` },
+  };
   guideTitle.height = 28;
 
   const guideHeader = guideSheet.addRow(['Tên cột', 'Quy định / Định dạng', 'Bắt buộc']);
@@ -279,4 +299,3 @@ export async function buildImportTemplateWorkbook({
 
   return workbook.xlsx.writeBuffer();
 }
-
