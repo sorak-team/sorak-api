@@ -104,7 +104,7 @@ export class AccountService {
                 },
               },
               student_enrollments: {
-                where: { left_at: null },
+                orderBy: [{ enrolled_at: 'desc' }, { created_at: 'desc' }],
                 include: {
                   class: {
                     select: {
@@ -136,7 +136,9 @@ export class AccountService {
       const avatarUrl = acc.teacher?.avatar_url || acc.student?.avatar_url || null;
       const fullName = acc.teacher?.full_name || acc.student?.full_name || acc.username;
 
-      const currentEnrollment = acc.student?.student_enrollments?.[0];
+      const currentEnrollment =
+        acc.student?.student_enrollments?.find((e) => e.left_at === null) ||
+        acc.student?.student_enrollments?.[0];
       const enrolledClass = currentEnrollment?.class;
 
       return {
@@ -243,7 +245,7 @@ export class AccountService {
               where: { deleted_at: null },
             },
             student_enrollments: {
-              where: { left_at: null },
+              orderBy: [{ enrolled_at: 'desc' }, { created_at: 'desc' }],
               include: {
                 class: {
                   select: {
@@ -277,7 +279,9 @@ export class AccountService {
     const avatarUrl = account.teacher?.avatar_url || account.student?.avatar_url || null;
     const fullName = account.teacher?.full_name || account.student?.full_name || account.username;
 
-    const currentEnrollment = account.student?.student_enrollments?.[0];
+    const currentEnrollment =
+      account.student?.student_enrollments?.find((e) => e.left_at === null) ||
+      account.student?.student_enrollments?.[0];
     const enrolledClass = currentEnrollment?.class;
 
     return {
@@ -380,7 +384,9 @@ export class AccountService {
     if (data.teacherId) {
       try {
         const isBigInt = /^\d+$/.test(String(data.teacherId));
-        const where = isBigInt ? { teacher_id: BigInt(data.teacherId) } : { public_id: String(data.teacherId) };
+        const where = isBigInt
+          ? { teacher_id: BigInt(data.teacherId) }
+          : { public_id: String(data.teacherId) };
         await prisma.teacher.update({
           where,
           data: { account_id: account.account_id },
@@ -388,7 +394,11 @@ export class AccountService {
       } catch (e) {
         logger.warn({ error: e.message }, 'Failed to link teacher profile to account by teacherId');
       }
-    } else if (data.role === 'TEACHER_GV' || data.role === 'PRINCIPAL_BGH' || data.role === 'ADMIN_BGH') {
+    } else if (
+      data.role === 'TEACHER_GV' ||
+      data.role === 'PRINCIPAL_BGH' ||
+      data.role === 'ADMIN_BGH'
+    ) {
       const code = data.employeeCode || data.username;
       if (code) {
         try {
@@ -410,7 +420,9 @@ export class AccountService {
     if (data.studentId) {
       try {
         const isBigInt = /^\d+$/.test(String(data.studentId));
-        const where = isBigInt ? { student_id: BigInt(data.studentId) } : { public_id: String(data.studentId) };
+        const where = isBigInt
+          ? { student_id: BigInt(data.studentId) }
+          : { public_id: String(data.studentId) };
         await prisma.student.update({
           where,
           data: { account_id: account.account_id },
@@ -493,7 +505,9 @@ export class AccountService {
             },
           });
           if (activePrincipalsCount <= 1) {
-            throw new BadRequest('Hệ thống phải có ít nhất 1 tài khoản Ban giám hiệu (Hiệu trưởng) đang hoạt động.');
+            throw new BadRequest(
+              'Hệ thống phải có ít nhất 1 tài khoản Ban giám hiệu (Hiệu trưởng) đang hoạt động.',
+            );
           }
         }
 
@@ -502,7 +516,7 @@ export class AccountService {
           const activeClassCount = (account.teacher.teacher_classes || []).length;
           if (activeClassCount > 0) {
             throw new BadRequest(
-              'Giáo viên đang được phân công giảng dạy lớp không thể đổi vai trò sang Ban giám hiệu. Vui lòng gỡ phân công lớp trước.'
+              'Giáo viên đang được phân công giảng dạy lớp không thể đổi vai trò sang Ban giám hiệu. Vui lòng gỡ phân công lớp trước.',
             );
           }
         }
@@ -608,7 +622,9 @@ export class AccountService {
         },
       });
       if (activePrincipalsCount <= 1) {
-        throw new BadRequest('Hệ thống phải có ít nhất 1 tài khoản Ban giám hiệu (Hiệu trưởng) đang hoạt động.');
+        throw new BadRequest(
+          'Hệ thống phải có ít nhất 1 tài khoản Ban giám hiệu (Hiệu trưởng) đang hoạt động.',
+        );
       }
     }
 
@@ -663,9 +679,12 @@ export class AccountService {
       if (
         (currentAccId && String(account.account_id) === String(currentAccId)) ||
         (account.public_id && currentUser.publicId && account.public_id === currentUser.publicId) ||
-        (currentUser.username && account.username.toLowerCase() === currentUser.username.toLowerCase())
+        (currentUser.username &&
+          account.username.toLowerCase() === currentUser.username.toLowerCase())
       ) {
-        throw new BadRequest('Bạn không thể đặt lại mật khẩu cho chính mình tại chức năng quản lý tài khoản. Vui lòng sử dụng chức năng Đổi mật khẩu.');
+        throw new BadRequest(
+          'Bạn không thể đặt lại mật khẩu cho chính mình tại chức năng quản lý tài khoản. Vui lòng sử dụng chức năng Đổi mật khẩu.',
+        );
       }
     }
 

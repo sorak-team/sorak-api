@@ -29,52 +29,6 @@ const maskEmail = (email) => {
 
 export class AuthService {
   /**
-   * Verify Turnstile / Captcha token
-   */
-  async verifyCaptchaToken(token, ipAddress, isMobile = false) {
-    if (process.env.DISABLE_TURNSTILE === 'true' || !env.turnstileSecret) {
-      return true;
-    }
-
-    if (!token) {
-      // Allow mobile dev testing in non-production environments when token is omitted
-      if (isMobile && (process.env.NODE_ENV !== 'production' || process.env.ALLOW_MOBILE_BYPASS === 'true')) {
-        return true;
-      }
-      return false;
-    }
-
-    // Allow test & bypass tokens for mobile dev, testing, automation
-    if (
-      token === 'sorak-mobile-bypass' ||
-      token === 'test-token-playwright' ||
-      token === 'sorak-mobile-test' ||
-      token === 'sorak-link-child-bypass' ||
-      (isMobile && token.startsWith('mobile_token_'))
-    ) {
-      return true;
-    }
-
-    try {
-      const formData = new URLSearchParams();
-      formData.append('secret', env.turnstileSecret);
-      formData.append('response', token);
-      if (ipAddress) formData.append('remoteip', ipAddress);
-
-      const res = await fetch('https://challenges.cloudflare.com/turnstile/v0/siteverify', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
-        body: formData.toString(),
-      });
-      const data = await res.json();
-      return Boolean(data.success);
-    } catch (err) {
-      logger.error({ err }, 'Turnstile captcha verification failed');
-      return false;
-    }
-  }
-
-  /**
    * Helper to format user payload from 3NF account + profile
    */
   _formatUser(account, isFirstLogin = false, isDefaultPasswordExplicit) {
@@ -111,9 +65,10 @@ export class AuthService {
       ? new Date(account.teacher.start_date).toLocaleDateString('vi-VN')
       : null;
 
-    const isDefault = isDefaultPasswordExplicit !== undefined
-      ? Boolean(isDefaultPasswordExplicit)
-      : !account.password_changed_at;
+    const isDefault =
+      isDefaultPasswordExplicit !== undefined
+        ? Boolean(isDefaultPasswordExplicit)
+        : !account.password_changed_at;
 
     return {
       id: account.public_id,
@@ -122,8 +77,8 @@ export class AuthService {
       role: account.role,
       identifier:
         account.role === 'PARENT_PH'
-          ? (account.student?.student_code || account.username)
-          : (contactEmail || contactPhone || account.username),
+          ? account.student?.student_code || account.username
+          : contactEmail || contactPhone || account.username,
       email: contactEmail,
       phone: contactPhone,
       avatar: avatarUrl,
@@ -197,28 +152,21 @@ export class AuthService {
 
   /**
    * Authenticate user strictly with username and password
-   * Implements CAPTCHA-Gated Progressive Bot & DDoS Defense (OWASP Compliant)
-   * Without hard lockouts to prevent DoS attacks against school staff / shared NAT Wi-Fi
    */
-  async login({ username, identifier, password, role, captchaToken, deviceInfo, ipAddress, isMobile = false, isLinkingChild = false, rememberMe = true }) {
+  async login({
+    username,
+    identifier,
+    password,
+    role,
+    deviceInfo,
+    ipAddress,
+    isMobile = false,
+    isLinkingChild = false,
+    rememberMe = true,
+  }) {
     const trimmedUsername = (username || identifier || '').trim();
 
-    // 1. Mandatory Bot & DDoS Shield (Cloudflare Turnstile Invisible Mode)
-    // Blocks automated headless scripts, curl, and botnets before bcrypt or DB access
-    // Exempt authenticated users linking another child account in portal
-    if (!isLinkingChild) {
-      const isBotChallengePassed = await this.verifyCaptchaToken(captchaToken, ipAddress, isMobile);
-      if (!isBotChallengePassed) {
-        throw BadRequest(
-          'Xác thực bảo vệ bot không hợp lệ. Vui lòng thử lại trên trình duyệt được hỗ trợ.',
-          {
-            botBlocked: true,
-          },
-        );
-      }
-    }
-
-    // 2. Query account strictly by username or linked teacher employee_code
+    // Query account strictly by username or linked teacher employee_code
     const account = await prisma.account.findFirst({
       where: {
         OR: [
@@ -293,7 +241,7 @@ export class AuthService {
 
     // 4. Check if Two-Factor Authentication (2FA) is enabled for this account
     if (account.is_2fa_enabled) {
-      const rawOtp = Math.floor(100000 + Math.random() * 900000).toString();
+      const rawOtp = crypto.randomInt(100000, 1000000).toString();
       const otpHash = await bcrypt.hash(rawOtp, 10);
 
       // Invalidate previous LOGIN_2FA OTPs for this account
@@ -321,7 +269,7 @@ export class AuthService {
       });
 
       logger.info(
-        { username: account.username, email: targetEmail, otp: rawOtp },
+        { username: account.username, email: targetEmail },
         '🔐 [SORAK 2FA LOGIN] Generated 2FA verification code',
       );
 
@@ -334,7 +282,9 @@ export class AuthService {
       });
 
       if (!emailRes?.success) {
-        throw BadRequest('Không thể gửi mã xác thực 2 bước qua email. Vui lòng kiểm tra lại email hoặc thử lại sau.');
+        throw BadRequest(
+          'Không thể gửi mã xác thực 2 bước qua email. Vui lòng kiểm tra lại email hoặc thử lại sau.',
+        );
       }
 
       // Issue temporary 2FA token (5 minutes)
@@ -358,7 +308,7 @@ export class AuthService {
 
     // 5. Normal single-step login flow if 2FA is NOT enabled
     const isFirstLogin = account.last_login_at === null;
-    const isUsingDefaultPassword = (password === 'Sorak@2026') || !account.password_changed_at;
+    const isUsingDefaultPassword = password === 'Sorak@2026' || !account.password_changed_at;
 
     const accountUpdateData = {
       last_login_at: new Date(),
@@ -722,7 +672,9 @@ export class AuthService {
     });
 
     if (!emailRes?.success) {
-      throw BadRequest('Không thể gửi mã xác thực qua email. Vui lòng kiểm tra lại địa chỉ email hoặc thử lại sau.');
+      throw BadRequest(
+        'Không thể gửi mã xác thực qua email. Vui lòng kiểm tra lại địa chỉ email hoặc thử lại sau.',
+      );
     }
 
     return {
@@ -762,7 +714,9 @@ export class AuthService {
         where: { otp_id: activeOtp.otp_id },
         data: { is_used: true },
       });
-      throw BadRequest('Bạn đã nhập sai mã OTP 5 lần. Mã này đã bị vô hiệu hóa. Vui lòng yêu cầu mã mới.');
+      throw BadRequest(
+        'Bạn đã nhập sai mã OTP 5 lần. Mã này đã bị vô hiệu hóa. Vui lòng yêu cầu mã mới.',
+      );
     }
 
     const isMatch = await bcrypt.compare(otp.trim(), activeOtp.otp_hash);
@@ -777,7 +731,9 @@ export class AuthService {
       });
 
       if (nextCount >= 5) {
-        throw BadRequest('Bạn đã nhập sai mã OTP 5 lần. Mã này đã bị vô hiệu hóa. Vui lòng yêu cầu mã mới.');
+        throw BadRequest(
+          'Bạn đã nhập sai mã OTP 5 lần. Mã này đã bị vô hiệu hóa. Vui lòng yêu cầu mã mới.',
+        );
       }
 
       throw BadRequest(`Mã OTP không chính xác. Bạn còn ${5 - nextCount} lần thử.`);
@@ -989,7 +945,9 @@ export class AuthService {
     }
 
     if (!account.is_active || account.deleted_at) {
-      throw Forbidden('Tài khoản đã bị vô hiệu hóa hoặc ngừng hoạt động. Không thể thực hiện khôi phục mật khẩu.');
+      throw Forbidden(
+        'Tài khoản đã bị vô hiệu hóa hoặc ngừng hoạt động. Không thể thực hiện khôi phục mật khẩu.',
+      );
     }
 
     // Special rule: PARENT_PH (Parents & Students) NEVER use email OTP.
@@ -1085,9 +1043,7 @@ export class AuthService {
         1,
         Math.ceil((60 * 1000 - (Date.now() - new Date(recentOtp.created_at).getTime())) / 1000),
       );
-      throw BadRequest(
-        `Vui lòng đợi ${waitSeconds} giây trước khi yêu cầu gửi lại mã OTP mới.`,
-      );
+      throw BadRequest(`Vui lòng đợi ${waitSeconds} giây trước khi yêu cầu gửi lại mã OTP mới.`);
     }
 
     // Generate 6-digit OTP
@@ -1130,7 +1086,9 @@ export class AuthService {
     });
 
     if (!emailRes?.success) {
-      throw BadRequest('Không thể gửi mã xác thực qua email. Vui lòng kiểm tra lại địa chỉ email hoặc thử lại sau.');
+      throw BadRequest(
+        'Không thể gửi mã xác thực qua email. Vui lòng kiểm tra lại địa chỉ email hoặc thử lại sau.',
+      );
     }
 
     return {
@@ -1188,7 +1146,9 @@ export class AuthService {
     }
 
     if (activeOtp.account && (!activeOtp.account.is_active || activeOtp.account.deleted_at)) {
-      throw Forbidden('Tài khoản đã bị vô hiệu hóa hoặc ngừng hoạt động. Không thể thực hiện xác thực OTP.');
+      throw Forbidden(
+        'Tài khoản đã bị vô hiệu hóa hoặc ngừng hoạt động. Không thể thực hiện xác thực OTP.',
+      );
     }
 
     // Rate-limit OTP guessing (Max 5 attempts)
@@ -1271,7 +1231,9 @@ export class AuthService {
       where: { account_id: accountId },
     });
     if (!targetAccount || !targetAccount.is_active || targetAccount.deleted_at) {
-      throw Forbidden('Tài khoản đã bị vô hiệu hóa hoặc ngừng hoạt động. Không thể thực hiện đặt lại mật khẩu.');
+      throw Forbidden(
+        'Tài khoản đã bị vô hiệu hóa hoặc ngừng hoạt động. Không thể thực hiện đặt lại mật khẩu.',
+      );
     }
 
     const newPasswordHash = await bcrypt.hash(password, 10);
@@ -1558,9 +1520,7 @@ export class AuthService {
 
     const sessions = tokens.map((token, index) => {
       const parsedDevice = this._parseUserAgent(token.device_info);
-      const isCurrent = currentHash
-        ? token.token_hash === currentHash
-        : index === 0;
+      const isCurrent = currentHash ? token.token_hash === currentHash : index === 0;
 
       return {
         id: token.token_id.toString(),
@@ -1572,8 +1532,8 @@ export class AuthService {
         ipAddress: token.ip_address,
         location: this._formatLocation(token.ip_address),
         createdAt: token.created_at,
-        lastActive: isCurrent ? (account.last_login_at || token.created_at) : token.created_at,
-        lastActiveAt: isCurrent ? (account.last_login_at || token.created_at) : token.created_at,
+        lastActive: isCurrent ? account.last_login_at || token.created_at : token.created_at,
+        lastActiveAt: isCurrent ? account.last_login_at || token.created_at : token.created_at,
         isCurrent,
       };
     });
