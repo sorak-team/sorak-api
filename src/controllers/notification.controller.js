@@ -69,4 +69,3 @@ export const testPushNotification = async (req, res) => {
   const result = await notificationService.testPushNotification(req.user, req.body);
   res.success(result);
 };
-
