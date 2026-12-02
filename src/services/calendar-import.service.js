@@ -55,12 +55,32 @@ export class CalendarImportService {
     ];
 
     const instructions = [
-      { column: 'Tên sự kiện / Ngày nghỉ', rule: 'Bắt buộc. Tên ngày lễ, sự kiện trường hoặc kỳ nghỉ (ví dụ: Nghỉ Quốc khánh 2/9, Nghỉ Tết).', required: true },
+      {
+        column: 'Tên sự kiện / Ngày nghỉ',
+        rule: 'Bắt buộc. Tên ngày lễ, sự kiện trường hoặc kỳ nghỉ (ví dụ: Nghỉ Quốc khánh 2/9, Nghỉ Tết).',
+        required: true,
+      },
       { column: 'Ngày bắt đầu', rule: 'Bắt buộc. Định dạng dd/mm/yyyy.', required: true },
-      { column: 'Ngày kết thúc', rule: 'Bắt buộc. Định dạng dd/mm/yyyy. Phải lớn hơn hoặc bằng ngày bắt đầu.', required: true },
-      { column: 'Có được dạy học không?', rule: 'Tùy chọn. Điền "Có" (nếu có tổ chức sự kiện/dạy học) hoặc "Không" (nếu nghỉ hoàn toàn toàn trường). Mặc định: "Không".', required: false },
-      { column: 'Khối lớp áp dụng', rule: 'Tùy chọn. Điền "Tất cả" hoặc các mã khối: NHA_TRE, MAM, CHOI, LA. Mặc định: "Tất cả".', required: false },
-      { column: 'Mô tả / Ghi chú', rule: 'Tùy chọn. Thông tin hướng dẫn chi tiết cho giáo viên và phụ huynh.', required: false },
+      {
+        column: 'Ngày kết thúc',
+        rule: 'Bắt buộc. Định dạng dd/mm/yyyy. Phải lớn hơn hoặc bằng ngày bắt đầu.',
+        required: true,
+      },
+      {
+        column: 'Có được dạy học không?',
+        rule: 'Tùy chọn. Điền "Có" (nếu có tổ chức sự kiện/dạy học) hoặc "Không" (nếu nghỉ hoàn toàn toàn trường). Mặc định: "Không".',
+        required: false,
+      },
+      {
+        column: 'Khối lớp áp dụng',
+        rule: 'Tùy chọn. Điền "Tất cả" hoặc các mã khối: NHA_TRE, MAM, CHOI, LA. Mặc định: "Tất cả".',
+        required: false,
+      },
+      {
+        column: 'Mô tả / Ghi chú',
+        rule: 'Tùy chọn. Thông tin hướng dẫn chi tiết cho giáo viên và phụ huynh.',
+        required: false,
+      },
     ];
 
     return buildImportTemplateWorkbook({
@@ -76,7 +96,9 @@ export class CalendarImportService {
    * Helper tìm schoolYear theo ID hoặc Public ID
    */
   async _resolveSchoolYear(id) {
-    const isUuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(String(id).trim());
+    const isUuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(
+      String(id).trim(),
+    );
     return prisma.schoolYear.findFirst({
       where: {
         OR: [
@@ -120,8 +142,13 @@ export class CalendarImportService {
       const cell2 = String(row.getCell(2).value || '').toLowerCase();
       const cell3 = String(row.getCell(3).value || '').toLowerCase();
       if (
-        (cell1.includes('tên sự kiện') || cell1.includes('ngày nghỉ') || cell1.includes('sự kiện')) &&
-        (cell2.includes('ngày bắt đầu') || cell2.includes('bắt đầu') || cell3.includes('ngày kết thúc') || cell3.includes('kết thúc'))
+        (cell1.includes('tên sự kiện') ||
+          cell1.includes('ngày nghỉ') ||
+          cell1.includes('sự kiện')) &&
+        (cell2.includes('ngày bắt đầu') ||
+          cell2.includes('bắt đầu') ||
+          cell3.includes('ngày kết thúc') ||
+          cell3.includes('kết thúc'))
       ) {
         headerRowNumber = r;
         break;
@@ -192,8 +219,13 @@ export class CalendarImportService {
         if (startDate.getTime() > endDate.getTime()) {
           rowErrors.push('Ngày bắt đầu không được lớn hơn ngày kết thúc.');
         }
-        if (startDate.getTime() < syStart.getTime() - 86400000 * 30 || endDate.getTime() > syEnd.getTime() + 86400000 * 30) {
-          rowErrors.push(`Khoảng thời gian cần nằm trong niên khóa (${formatDateDMY(syStart)} - ${formatDateDMY(syEnd)}).`);
+        if (
+          startDate.getTime() < syStart.getTime() - 86400000 * 30 ||
+          endDate.getTime() > syEnd.getTime() + 86400000 * 30
+        ) {
+          rowErrors.push(
+            `Khoảng thời gian cần nằm trong niên khóa (${formatDateDMY(syStart)} - ${formatDateDMY(syEnd)}).`,
+          );
         }
 
         // Check for duplicates in DB and within file
@@ -201,7 +233,7 @@ export class CalendarImportService {
         const dupKey = `${lowerName}__${dmy}`;
 
         const isDbDuplicate = existingHolidays.some(
-          (h) => h.name.toLowerCase() === lowerName && formatDateDMY(h.start_date) === dmy
+          (h) => h.name.toLowerCase() === lowerName && formatDateDMY(h.start_date) === dmy,
         );
         if (isDbDuplicate) {
           rowErrors.push(`Sự kiện/ngày nghỉ "${name}" (${dmy}) đã tồn tại trong năm học.`);
@@ -221,7 +253,10 @@ export class CalendarImportService {
       if (/tất cả/i.test(rawGrades) || !rawGrades) {
         targetGrades = ['NHA_TRE', 'MAM', 'CHOI', 'LA'];
       } else {
-        const parts = rawGrades.split(/[,;\s]+/).map((p) => p.toUpperCase().trim()).filter(Boolean);
+        const parts = rawGrades
+          .split(/[,;\s]+/)
+          .map((p) => p.toUpperCase().trim())
+          .filter(Boolean);
         const validGrades = ['NHA_TRE', 'MAM', 'CHOI', 'LA'];
         targetGrades = parts.filter((p) => validGrades.includes(p));
         if (targetGrades.length === 0) {
@@ -327,7 +362,9 @@ export class CalendarImportService {
             start_date: start,
             end_date: end,
             is_teaching_allowed: !!item.isTeachingAllowed,
-            target_grades: Array.isArray(item.targetGrades) ? item.targetGrades : ['NHA_TRE', 'MAM', 'CHOI', 'LA'],
+            target_grades: Array.isArray(item.targetGrades)
+              ? item.targetGrades
+              : ['NHA_TRE', 'MAM', 'CHOI', 'LA'],
             description: item.description || null,
             created_by: BigInt(actorAccountId || 1),
           },
@@ -399,7 +436,11 @@ export class CalendarImportService {
       const diffDays = Math.max(1, Math.round((end - start) / (1000 * 60 * 60 * 24)) + 1);
 
       let targetGradesLabel = 'Tất cả';
-      if (Array.isArray(h.target_grades) && h.target_grades.length > 0 && h.target_grades.length < 4) {
+      if (
+        Array.isArray(h.target_grades) &&
+        h.target_grades.length > 0 &&
+        h.target_grades.length < 4
+      ) {
         targetGradesLabel = h.target_grades.map((g) => gradeMap[g] || g).join(', ');
       }
 

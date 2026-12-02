@@ -2,7 +2,7 @@ import { schoolYearService } from '../services/school-year.service.js';
 import { calendarImportService } from '../services/calendar-import.service.js';
 
 export const listSchoolYears = async (req, res) => {
-  const result = await schoolYearService.listSchoolYears(req.query);
+  const result = await schoolYearService.listSchoolYears(req.query, req.user);
   res.success(result);
 };
 
@@ -78,7 +78,11 @@ export const createHoliday = async (req, res) => {
 
 export const importHolidays = async (req, res) => {
   const { id } = req.params;
-  const result = await schoolYearService.importHolidays(id, req.user?.sub, req.body.items || req.body);
+  const result = await schoolYearService.importHolidays(
+    id,
+    req.user?.sub,
+    req.body.items || req.body,
+  );
   res.success(result);
 };
 
@@ -103,10 +107,7 @@ export const getCalendarTemplate = async (req, res) => {
     'Content-Type',
     'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
   );
-  res.setHeader(
-    'Content-Disposition',
-    'attachment; filename="Mau_Lich_Nam_Hoc_Sorak.xlsx"',
-  );
+  res.setHeader('Content-Disposition', 'attachment; filename="Mau_Lich_Nam_Hoc_Sorak.xlsx"');
   res.send(buffer);
 };
 
@@ -116,7 +117,9 @@ export const getCalendarTemplate = async (req, res) => {
 export const previewCalendarImport = async (req, res) => {
   const { id } = req.params;
   if (!req.file) {
-    return res.status(400).json({ success: false, message: 'Vui lòng chọn file Excel để tải lên.' });
+    return res
+      .status(400)
+      .json({ success: false, message: 'Vui lòng chọn file Excel để tải lên.' });
   }
   const result = await calendarImportService.previewImport(req.file.buffer, id);
   res.success(result, 'Kiểm tra tệp lịch năm học thành công');
@@ -144,9 +147,6 @@ export const exportCalendarExcel = async (req, res) => {
     'Content-Type',
     'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
   );
-  res.setHeader(
-    'Content-Disposition',
-    `attachment; filename="${filename}"`,
-  );
+  res.setHeader('Content-Disposition', `attachment; filename="${filename}"`);
   res.send(buffer);
 };
