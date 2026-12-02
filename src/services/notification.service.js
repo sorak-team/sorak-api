@@ -21,7 +21,9 @@ class NotificationService {
       throw Unauthorized('Không tìm thấy định danh tài khoản người dùng');
     }
 
-    const isUuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(String(sub));
+    const isUuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(
+      String(sub),
+    );
     const account = await prisma.account.findFirst({
       where: isUuid ? { public_id: String(sub) } : { account_id: BigInt(sub) },
     });
@@ -121,7 +123,9 @@ class NotificationService {
         }
 
         for (const rawId of targetAccountIds) {
-          const isUuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(String(rawId));
+          const isUuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(
+            String(rawId),
+          );
           const acc = await prisma.account.findFirst({
             where: isUuid ? { public_id: String(rawId) } : { account_id: BigInt(rawId) },
             select: { account_id: true },
@@ -430,7 +434,7 @@ class NotificationService {
 
     // Remove sender from recipient list
     const filteredRecipientIds = recipientAccountIds.filter(
-      (id) => id.toString() !== account.account_id.toString()
+      (id) => id.toString() !== account.account_id.toString(),
     );
 
     if (filteredRecipientIds.length === 0) {
@@ -503,7 +507,7 @@ class NotificationService {
     }
 
     logger.info(
-      `Broadcast created [batch_id=${batchId}] by Account ${account.account_id} for ${filteredRecipientIds.length} recipients`
+      `Broadcast created [batch_id=${batchId}] by Account ${account.account_id} for ${filteredRecipientIds.length} recipients`,
     );
 
     return {
@@ -558,7 +562,7 @@ class NotificationService {
     if (search && search.trim()) {
       const q = search.toLowerCase().trim();
       masters = masters.filter(
-        (m) => m.title.toLowerCase().includes(q) || m.body.toLowerCase().includes(q)
+        (m) => m.title.toLowerCase().includes(q) || m.body.toLowerCase().includes(q),
       );
     }
 
@@ -828,7 +832,9 @@ class NotificationService {
    */
   async getAutomatedNotificationDetail(id, currentUser) {
     const account = await this.resolveAccount(currentUser);
-    const isUuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(String(id));
+    const isUuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(
+      String(id),
+    );
 
     const notif = await prisma.notification.findFirst({
       where: isUuid
@@ -1095,14 +1101,10 @@ class NotificationService {
       throw NotFound('Không tìm thấy thông báo hoặc bạn không có quyền chỉnh sửa');
     }
 
-    const {
-      title,
-      body,
-      scheduledAt,
-      attachments,
-    } = updateData;
+    const { title, body, scheduledAt, attachments } = updateData;
 
-    const scheduledDate = scheduledAt !== undefined ? (scheduledAt ? new Date(scheduledAt) : null) : undefined;
+    const scheduledDate =
+      scheduledAt !== undefined ? (scheduledAt ? new Date(scheduledAt) : null) : undefined;
 
     for (const notif of targetNotifications) {
       const updatedData = {
@@ -1207,7 +1209,9 @@ class NotificationService {
    */
   async markAsRead(id, currentUser) {
     const account = await this.resolveAccount(currentUser);
-    const isUuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(String(id));
+    const isUuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(
+      String(id),
+    );
 
     const notification = await prisma.notification.findFirst({
       where: isUuid
@@ -1258,7 +1262,10 @@ class NotificationService {
    * Register or update mobile device push token (e.g. ExpoPushToken)
    * Associates token with the current session (refresh token)
    */
-  async registerDeviceToken(currentUser, { deviceToken, platform = 'ANDROID', deviceName = null, refreshToken = null }) {
+  async registerDeviceToken(
+    currentUser,
+    { deviceToken, platform = 'ANDROID', deviceName = null, refreshToken = null },
+  ) {
     if (!deviceToken || typeof deviceToken !== 'string' || !deviceToken.trim()) {
       throw BadRequest('Device token không được để trống');
     }
@@ -1314,7 +1321,7 @@ class NotificationService {
         platform: validPlatform,
         deviceToken: cleanToken,
       },
-      '📱 [PUSH] Registered device push token successfully'
+      '📱 [PUSH] Registered device push token successfully',
     );
 
     return {
@@ -1370,7 +1377,7 @@ class NotificationService {
         deviceToken: cleanToken,
         sessionId: sessionId ? sessionId.toString() : null,
       },
-      '📱 [PUSH] Deactivated device push token'
+      '📱 [PUSH] Deactivated device push token',
     );
 
     return { message: 'Hủy đăng ký thiết bị thành công' };
@@ -1382,7 +1389,9 @@ class NotificationService {
    */
   async sendExpoPushNotifications({ recipientAccountIds = [], title, body, data = {} }) {
     try {
-      const rawIds = Array.isArray(recipientAccountIds) ? recipientAccountIds : [recipientAccountIds];
+      const rawIds = Array.isArray(recipientAccountIds)
+        ? recipientAccountIds
+        : [recipientAccountIds];
       const validIds = rawIds
         .filter((id) => id !== null && id !== undefined && id !== '')
         .map((id) => (typeof id === 'bigint' ? id : BigInt(String(id))));
@@ -1470,7 +1479,7 @@ class NotificationService {
           const response = await fetch('https://exp.host/--/api/v2/push/send', {
             method: 'POST',
             headers: {
-              'Accept': 'application/json',
+              Accept: 'application/json',
               'Accept-Encoding': 'gzip, deflate',
               'Content-Type': 'application/json',
             },
@@ -1485,7 +1494,7 @@ class NotificationService {
             sentCount += chunk.length;
             logger.info(
               { chunkCount: chunk.length, res: resJson },
-              '🚀 [PUSH] Delivered push notifications to Expo Push service'
+              '🚀 [PUSH] Delivered push notifications to Expo Push service',
             );
           }
         } catch (fetchErr) {

@@ -182,8 +182,8 @@ class EmailService {
 
     if (!this.resend) {
       logger.info(
-        { to, purpose, otp },
-        '📧 [SIMULATED EMAIL] RESEND_API_KEY missing, OTP logged to console',
+        { to, purpose, ...(env.isProd ? {} : { otp }) },
+        '📧 [SIMULATED EMAIL] RESEND_API_KEY missing, email delivery simulated',
       );
       return { success: true, simulated: true };
     }
@@ -202,8 +202,8 @@ class EmailService {
 
       if (error) {
         logger.warn(
-          { error, to, purpose, otp },
-          '⚠️ [RESEND NOTICE] Could not deliver email (Check if recipient is allowed on free tier). Fallback OTP provided in log.',
+          { error, to, purpose },
+          '⚠️ [RESEND NOTICE] Could not deliver email (Check if recipient is allowed on free tier).',
         );
         return { success: false, error };
       }
@@ -214,10 +214,7 @@ class EmailService {
       );
       return { success: true, id: data.id };
     } catch (err) {
-      logger.error(
-        { err, to, purpose, otp },
-        '❌ [RESEND ERROR] Failed to send email via Resend API. Fallback OTP provided in log.',
-      );
+      logger.error({ err, to, purpose }, '❌ [RESEND ERROR] Failed to send email via Resend API.');
       return { success: false, error: err };
     }
   }

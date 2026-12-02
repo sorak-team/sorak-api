@@ -146,7 +146,7 @@ export class StorageService {
             (error, result) => {
               if (error) reject(error);
               else resolve(result);
-            }
+            },
           );
           uploadStream.end(buffer);
         });
@@ -161,7 +161,9 @@ export class StorageService {
           provider: 'cloudinary',
         };
       } catch (cloudErr) {
-        logger.warn(`[StorageService] Cloudinary upload failed: ${cloudErr.message}. Falling back.`);
+        logger.warn(
+          `[StorageService] Cloudinary upload failed: ${cloudErr.message}. Falling back.`,
+        );
       }
     }
 

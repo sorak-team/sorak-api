@@ -45,47 +45,46 @@ router.post('/test-push', asyncHandler(testPushNotification));
 router.get(
   '/automated',
   requireRoles('PRINCIPAL_BGH', 'ADMIN_BGH', 'TEACHER_GV'),
-  asyncHandler(listAutomatedNotifications)
+  asyncHandler(listAutomatedNotifications),
 );
 
 router.get(
   '/automated/:id',
   requireRoles('PRINCIPAL_BGH', 'ADMIN_BGH', 'TEACHER_GV'),
-  asyncHandler(getAutomatedNotificationDetail)
+  asyncHandler(getAutomatedNotificationDetail),
 );
 
 router.get(
   '/broadcasts',
   requireRoles('PRINCIPAL_BGH', 'ADMIN_BGH'),
   validate(queryBroadcastSchema, 'query'),
-  asyncHandler(listBroadcasts)
+  asyncHandler(listBroadcasts),
 );
 
 router.post(
   '/broadcasts',
   requireRoles('PRINCIPAL_BGH', 'ADMIN_BGH'),
   validate(createBroadcastSchema),
-  asyncHandler(createBroadcast)
+  asyncHandler(createBroadcast),
 );
 
 router.get(
   '/broadcasts/:batchId',
   requireRoles('PRINCIPAL_BGH', 'ADMIN_BGH'),
-  asyncHandler(getBroadcastDetail)
+  asyncHandler(getBroadcastDetail),
 );
 
 router.delete(
   '/broadcasts/:batchId',
   requireRoles('PRINCIPAL_BGH', 'ADMIN_BGH'),
-  asyncHandler(deleteBroadcast)
+  asyncHandler(deleteBroadcast),
 );
 
 router.put(
   '/broadcasts/:batchId',
   requireRoles('PRINCIPAL_BGH', 'ADMIN_BGH'),
   validate(updateBroadcastSchema),
-  asyncHandler(updateBroadcast)
+  asyncHandler(updateBroadcast),
 );
 
 export default router;
-
