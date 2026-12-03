@@ -60,16 +60,48 @@ export class TeacherImportExportService {
     ];
 
     const instructions = [
-      { column: 'Mã giáo viên / Cán bộ', rule: 'Tùy chọn. Nếu để trống hệ thống sẽ tự sinh dạng CB{Năm}{STT} (ví dụ CB26001).', required: false },
+      {
+        column: 'Mã giáo viên / Cán bộ',
+        rule: 'Tùy chọn. Nếu để trống hệ thống sẽ tự sinh dạng CB{Năm}{STT} (ví dụ CB26001).',
+        required: false,
+      },
       { column: 'Họ và tên', rule: 'Bắt buộc. Tên đầy đủ của giáo viên/cán bộ.', required: true },
-      { column: 'Ngày sinh', rule: 'Bắt buộc. Định dạng dd/mm/yyyy. Độ tuổi từ 18 đến 65 tuổi.', required: true },
+      {
+        column: 'Ngày sinh',
+        rule: 'Bắt buộc. Định dạng dd/mm/yyyy. Độ tuổi từ 18 đến 65 tuổi.',
+        required: true,
+      },
       { column: 'Giới tính', rule: 'Bắt buộc. Điền "Nam" hoặc "Nữ".', required: true },
-      { column: 'Số CCCD/CMND', rule: 'Bắt buộc. Đúng 12 số định danh cá nhân. Không được trùng lặp trong hệ thống.', required: true },
-      { column: 'Số điện thoại', rule: 'Bắt buộc. 10 số di động hợp lệ (bắt đầu bằng 0).', required: true },
-      { column: 'Email', rule: 'Bắt buộc. Email duy nhất, dùng để liên hệ và cấp tài khoản.', required: true },
-      { column: 'Vị trí / Chức vụ', rule: 'Tùy chọn. Mặc định là "Giáo viên mầm non".', required: false },
-      { column: 'Địa chỉ thường trú', rule: 'Tùy chọn. Địa chỉ cư trú của giáo viên.', required: false },
-      { column: 'Ngày vào trường', rule: 'Tùy chọn. Định dạng dd/mm/yyyy. Nếu để trống lấy ngày hiện tại.', required: false },
+      {
+        column: 'Số CCCD/CMND',
+        rule: 'Bắt buộc. Đúng 12 số định danh cá nhân. Không được trùng lặp trong hệ thống.',
+        required: true,
+      },
+      {
+        column: 'Số điện thoại',
+        rule: 'Bắt buộc. 10 số di động hợp lệ (bắt đầu bằng 0).',
+        required: true,
+      },
+      {
+        column: 'Email',
+        rule: 'Bắt buộc. Email duy nhất, dùng để liên hệ và cấp tài khoản.',
+        required: true,
+      },
+      {
+        column: 'Vị trí / Chức vụ',
+        rule: 'Tùy chọn. Mặc định là "Giáo viên mầm non".',
+        required: false,
+      },
+      {
+        column: 'Địa chỉ thường trú',
+        rule: 'Tùy chọn. Địa chỉ cư trú của giáo viên.',
+        required: false,
+      },
+      {
+        column: 'Ngày vào trường',
+        rule: 'Tùy chọn. Định dạng dd/mm/yyyy. Nếu để trống lấy ngày hiện tại.',
+        required: false,
+      },
     ];
 
     return buildImportTemplateWorkbook({
@@ -112,13 +144,20 @@ export class TeacherImportExportService {
       }
     }
 
-    // Lấy danh sách CCCD, Email, EmployeeCode đã có trong DB
-    const existingTeachers = await prisma.teacher.findMany({
-      select: { employee_code: true, citizen_id: true, email: true },
-    });
+    // Lấy danh sách CCCD, Email, EmployeeCode, Số điện thoại đã có trong DB
+    const [existingTeachers, existingAccounts] = await Promise.all([
+      prisma.teacher.findMany({
+        select: { employee_code: true, citizen_id: true, email: true, phone: true },
+      }),
+      prisma.account.findMany({
+        select: { username: true },
+      }),
+    ]);
     const codeSet = new Set(existingTeachers.map((t) => (t.employee_code || '').toUpperCase()));
+    const usernameSet = new Set(existingAccounts.map((a) => (a.username || '').toLowerCase()));
     const cccdSet = new Set(existingTeachers.map((t) => (t.citizen_id || '').trim()));
     const emailSet = new Set(existingTeachers.map((t) => (t.email || '').toLowerCase().trim()));
+    const phoneSet = new Set(existingTeachers.filter((t) => t.phone).map((t) => t.phone.trim()));
 
     const rows = [];
     let validCount = 0;
@@ -126,6 +165,7 @@ export class TeacherImportExportService {
     const seenCodesInBatch = new Set();
     const seenCccdsInBatch = new Set();
     const seenEmailsInBatch = new Set();
+    const seenPhonesInBatch = new Set();
 
     for (let r = headerRowNumber + 1; r <= worksheet.rowCount; r++) {
       const row = worksheet.getRow(r);
@@ -136,13 +176,17 @@ export class TeacherImportExportService {
 
       const rowErrors = [];
 
-      const rawCode = String(row.getCell(1).value || '').trim().toUpperCase();
+      const rawCode = String(row.getCell(1).value || '')
+        .trim()
+        .toUpperCase();
       const fullName = String(rawFullName || '').trim();
       const rawDob = row.getCell(3).value;
       const rawGender = String(row.getCell(4).value || '').trim();
       const citizenId = String(row.getCell(5).value || '').replace(/\D/g, '');
       const phone = String(row.getCell(6).value || '').replace(/\D/g, '');
-      const email = String(row.getCell(7).value || '').trim().toLowerCase();
+      const email = String(row.getCell(7).value || '')
+        .trim()
+        .toLowerCase();
       const position = String(row.getCell(8).value || 'Giáo viên mầm non').trim();
       const address = String(row.getCell(9).value || '').trim();
       const rawStartDate = row.getCell(10).value;
@@ -152,19 +196,7 @@ export class TeacherImportExportService {
         rowErrors.push('Họ và tên giáo viên không được để trống.');
       }
 
-      // Validate Ngày sinh
-      const dob = parseExcelDate(rawDob);
-      if (!dob) {
-        rowErrors.push('Ngày sinh không hợp lệ (cần định dạng dd/mm/yyyy).');
-      } else {
-        const now = new Date();
-        const age = (now.getFullYear() - dob.getFullYear());
-        if (age < 18 || age > 65) {
-          rowErrors.push('Độ tuổi giáo viên/cán bộ phải từ 18 đến 65 tuổi.');
-        }
-      }
-
-      // Validate Giới tính
+      // Validate Giới tính (xác định trước để check trần tuổi)
       let genderEnum = null;
       if (/^nam$/i.test(rawGender)) {
         genderEnum = 'MALE';
@@ -172,6 +204,51 @@ export class TeacherImportExportService {
         genderEnum = 'FEMALE';
       } else {
         rowErrors.push('Giới tính chỉ được điền "Nam" hoặc "Nữ".');
+      }
+
+      // Validate Ngày sinh (đủ 18 tuổi; trần tuổi theo vị trí & giới tính)
+      const dob = parseExcelDate(rawDob);
+      if (!dob) {
+        rowErrors.push('Ngày sinh không hợp lệ (cần định dạng dd/mm/yyyy).');
+      } else {
+        const now = new Date();
+        const today = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+        const dobOnly = new Date(dob.getFullYear(), dob.getMonth(), dob.getDate());
+        const posLower = String(position || 'Giáo viên mầm non').trim().toLowerCase();
+        const isPreschoolTeacher = !posLower || posLower.includes('giáo viên');
+        const isFemale = genderEnum === 'FEMALE';
+        const maxAge = isPreschoolTeacher ? (isFemale ? 52 : 56) : isFemale ? 60 : 62;
+        const minDob = new Date(today.getFullYear() - maxAge, today.getMonth(), today.getDate());
+        const maxDob = new Date(today.getFullYear() - 18, today.getMonth(), today.getDate());
+        if (dobOnly > today) {
+          rowErrors.push('Ngày sinh không được ở tương lai.');
+        } else if (dobOnly > maxDob) {
+          rowErrors.push('Cán bộ/giáo viên phải đủ 18 tuổi trở lên.');
+        } else if (genderEnum && dobOnly < minDob) {
+          rowErrors.push(`Độ tuổi tối đa đối với vị trí này là ${maxAge} tuổi.`);
+        }
+      }
+
+      // Validate Ngày vào làm (nếu có điền)
+      const parsedStartDate = rawStartDate ? parseExcelDate(rawStartDate) : null;
+      if (rawStartDate && !parsedStartDate) {
+        rowErrors.push('Ngày vào làm không hợp lệ (cần định dạng dd/mm/yyyy).');
+      } else if (parsedStartDate) {
+        const now = new Date();
+        const today = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+        const startOnly = new Date(
+          parsedStartDate.getFullYear(),
+          parsedStartDate.getMonth(),
+          parsedStartDate.getDate(),
+        );
+        if (startOnly > today) {
+          rowErrors.push('Ngày vào làm không được lớn hơn ngày hiện tại.');
+        } else if (dob) {
+          const minStart = new Date(dob.getFullYear() + 18, dob.getMonth(), dob.getDate());
+          if (startOnly < minStart) {
+            rowErrors.push('Ngày vào làm phải sau ngày sinh ít nhất 18 năm.');
+          }
+        }
       }
 
       // Validate CCCD
@@ -188,6 +265,12 @@ export class TeacherImportExportService {
       // Validate Phone
       if (!phone || !/^0\d{9}$/.test(phone)) {
         rowErrors.push('Số điện thoại phải là 10 số di động hợp lệ (bắt đầu bằng 0).');
+      } else if (phoneSet.has(phone)) {
+        rowErrors.push(`Số điện thoại '${phone}' đã tồn tại trong hệ thống.`);
+      } else if (seenPhonesInBatch.has(phone)) {
+        rowErrors.push(`Số điện thoại '${phone}' bị trùng lặp trong file tải lên.`);
+      } else {
+        seenPhonesInBatch.add(phone);
       }
 
       // Validate Email
@@ -203,7 +286,7 @@ export class TeacherImportExportService {
 
       // Validate Mã giáo viên
       if (rawCode) {
-        if (codeSet.has(rawCode)) {
+        if (codeSet.has(rawCode) || usernameSet.has(rawCode.toLowerCase())) {
           rowErrors.push(`Mã giáo viên '${rawCode}' đã tồn tại trong hệ thống.`);
         } else if (seenCodesInBatch.has(rawCode)) {
           rowErrors.push(`Mã giáo viên '${rawCode}' bị trùng lặp trong file tải lên.`);
@@ -229,8 +312,12 @@ export class TeacherImportExportService {
         email,
         position: position || 'Giáo viên mầm non',
         address: address || null,
-        startDate: parseExcelDate(rawStartDate) ? formatDateDMY(parseExcelDate(rawStartDate)) : formatDateDMY(new Date()),
-        startDateRaw: parseExcelDate(rawStartDate) ? parseExcelDate(rawStartDate).toISOString() : new Date().toISOString(),
+        startDate: parseExcelDate(rawStartDate)
+          ? formatDateDMY(parseExcelDate(rawStartDate))
+          : formatDateDMY(new Date()),
+        startDateRaw: parseExcelDate(rawStartDate)
+          ? parseExcelDate(rawStartDate).toISOString()
+          : new Date().toISOString(),
         isValid,
         errors: rowErrors,
       });
@@ -265,7 +352,9 @@ export class TeacherImportExportService {
     let maxSeq = 0;
     const regex = new RegExp(`^${prefix}(\\d{3,})$`, 'i');
     for (const t of existing) {
-      const match = String(t.employee_code || '').trim().match(regex);
+      const match = String(t.employee_code || '')
+        .trim()
+        .match(regex);
       if (match) {
         const num = parseInt(match[1], 10);
         if (num > maxSeq) maxSeq = num;
@@ -301,18 +390,34 @@ export class TeacherImportExportService {
             code = `${prefix}${String(maxSeq).padStart(3, '0')}`;
           }
 
-          const dob = item.dateOfBirthRaw ? new Date(item.dateOfBirthRaw) : new Date(item.dateOfBirth);
+          const dob = item.dateOfBirthRaw
+            ? new Date(item.dateOfBirthRaw)
+            : new Date(item.dateOfBirth);
           const startDate = item.startDateRaw ? new Date(item.startDateRaw) : new Date();
 
-          // 1. Tạo Account cho giáo viên
+          // 1. Phân quyền và Tạo Account cho giáo viên
+          let role = 'TEACHER_GV';
+          if (
+            item.position &&
+            (item.position.toLowerCase().includes('hiệu trưởng') ||
+              item.position.toLowerCase().includes('ban giám hiệu') ||
+              item.position.toUpperCase().includes('BGH'))
+          ) {
+            role = 'PRINCIPAL_BGH';
+          }
+
+          let username = code.toLowerCase();
+          const existingAcc = await tx.account.findUnique({ where: { username } });
+          if (existingAcc) {
+            username = `${username}_${Math.floor(1000 + Math.random() * 9000)}`;
+          }
+
           const account = await tx.account.create({
             data: {
-              username: code.toLowerCase(),
+              username,
               password_hash: defaultPasswordHash,
-              role: 'TEACHER_GV',
+              role,
               is_active: true,
-              email: item.email,
-              phone: item.phone,
             },
           });
 
@@ -338,7 +443,10 @@ export class TeacherImportExportService {
 
         results.successCount++;
       } catch (err) {
-        logger.error(`[TeacherImport] Error importing row ${item.rowNumber} (${item.fullName}):`, err);
+        logger.error(
+          `[TeacherImport] Error importing row ${item.rowNumber} (${item.fullName}):`,
+          err,
+        );
         results.failedCount++;
         results.errors.push({
           rowNumber: item.rowNumber,
@@ -360,10 +468,7 @@ export class TeacherImportExportService {
     if (workStatus && workStatus !== 'ALL') {
       const s = String(workStatus).toUpperCase();
       if (s === 'RESIGNED') {
-        where.OR = [
-          { work_status: 'RESIGNED' },
-          { deleted_at: { not: null } },
-        ];
+        where.OR = [{ work_status: 'RESIGNED' }, { deleted_at: { not: null } }];
       } else if (s === 'WORKING' || s === 'ACTIVE') {
         where.work_status = 'WORKING';
         where.deleted_at = null;
@@ -394,7 +499,9 @@ export class TeacherImportExportService {
     // Xác định năm học hiện hành hoặc theo tham số lọc để chỉ lấy lớp đang phụ trách
     let targetSchoolYear = null;
     if (schoolYearId) {
-      const isUuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(String(schoolYearId).trim());
+      const isUuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(
+        String(schoolYearId).trim(),
+      );
       const isNum = /^\d+$/.test(String(schoolYearId).trim());
       targetSchoolYear = await prisma.schoolYear.findFirst({
         where: {
@@ -409,12 +516,14 @@ export class TeacherImportExportService {
     }
 
     if (!targetSchoolYear) {
-      targetSchoolYear = await prisma.schoolYear.findFirst({
-        where: { status: 'ACTIVE', deleted_at: null },
-      }) || await prisma.schoolYear.findFirst({
-        where: { deleted_at: null },
-        orderBy: { start_date: 'desc' },
-      });
+      targetSchoolYear =
+        (await prisma.schoolYear.findFirst({
+          where: { status: 'ACTIVE', deleted_at: null },
+        })) ||
+        (await prisma.schoolYear.findFirst({
+          where: { deleted_at: null },
+          orderBy: { start_date: 'desc' },
+        }));
     }
 
     const teachers = await prisma.teacher.findMany({
@@ -425,7 +534,9 @@ export class TeacherImportExportService {
             left_at: null,
             class: {
               deleted_at: null,
-              ...(targetSchoolYear ? { school_year_id: targetSchoolYear.school_year_id } : { school_year: { status: 'ACTIVE' } }),
+              ...(targetSchoolYear
+                ? { school_year_id: targetSchoolYear.school_year_id }
+                : { school_year: { status: 'ACTIVE' } }),
             },
           },
           include: {

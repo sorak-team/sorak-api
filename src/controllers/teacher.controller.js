@@ -50,10 +50,7 @@ export const getImportTemplate = async (req, res) => {
     'Content-Type',
     'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
   );
-  res.setHeader(
-    'Content-Disposition',
-    'attachment; filename="Mau_Nhap_Giao_Vien_Sorak.xlsx"',
-  );
+  res.setHeader('Content-Disposition', 'attachment; filename="Mau_Nhap_Giao_Vien_Sorak.xlsx"');
   res.send(buffer);
 };
 
@@ -62,7 +59,9 @@ export const getImportTemplate = async (req, res) => {
  */
 export const previewImport = async (req, res) => {
   if (!req.file) {
-    return res.status(400).json({ success: false, message: 'Vui lòng chọn file Excel để tải lên.' });
+    return res
+      .status(400)
+      .json({ success: false, message: 'Vui lòng chọn file Excel để tải lên.' });
   }
   const result = await teacherImportExportService.previewImport(req.file.buffer);
   res.success(result, 'Kiểm tra tệp dữ liệu giáo viên thành công');
@@ -75,6 +74,13 @@ export const importTeachers = async (req, res) => {
   const { teachers } = req.body;
   const actorId = req.user?.accountId;
   const result = await teacherImportExportService.importTeachers(teachers, actorId);
+  if (result.successCount === 0 && result.total > 0) {
+    return res.status(400).json({
+      success: false,
+      message: `Nhập thất bại: 0/${result.total} giáo viên/cán bộ được tạo thành công.`,
+      data: result,
+    });
+  }
   res.success(result, `Nhập thành công ${result.successCount}/${result.total} giáo viên/cán bộ.`);
 };
 
@@ -88,9 +94,6 @@ export const exportTeachersExcel = async (req, res) => {
     'Content-Type',
     'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
   );
-  res.setHeader(
-    'Content-Disposition',
-    `attachment; filename="${filename}"`,
-  );
+  res.setHeader('Content-Disposition', `attachment; filename="${filename}"`);
   res.send(buffer);
 };
