@@ -111,7 +111,12 @@ export const getClassTransfers = async (req, res) => {
 
 export const createTransferRequest = async (req, res) => {
   const { id } = req.params;
-  const result = await classService.createTransferRequest(id, req.body, req.user?.accountId, req.user);
+  const result = await classService.createTransferRequest(
+    id,
+    req.body,
+    req.user?.accountId,
+    req.user,
+  );
   res.status(201).success(result);
 };
 
@@ -152,7 +157,11 @@ export const getAllTransfers = async (req, res) => {
 };
 
 export const createGlobalTransferRequest = async (req, res) => {
-  const result = await classService.createGlobalTransferRequest(req.body, req.user?.accountId, req.user);
+  const result = await classService.createGlobalTransferRequest(
+    req.body,
+    req.user?.accountId,
+    req.user,
+  );
   res.status(201).success(result);
 };
 
@@ -211,10 +220,7 @@ export const exportClassesExcel = async (req, res) => {
     'Content-Type',
     'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
   );
-  res.setHeader(
-    'Content-Disposition',
-    `attachment; filename="${filename}"`,
-  );
+  res.setHeader('Content-Disposition', `attachment; filename="${filename}"`);
   res.send(buffer);
 };
 
@@ -229,10 +235,7 @@ export const exportClassRosterExcel = async (req, res) => {
     'Content-Type',
     'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
   );
-  res.setHeader(
-    'Content-Disposition',
-    `attachment; filename="${filename}"`,
-  );
+  res.setHeader('Content-Disposition', `attachment; filename="${filename}"`);
   res.send(buffer);
 };
 
@@ -245,6 +248,3 @@ export const exportClassRosterPrintHtml = async (req, res) => {
   res.setHeader('Content-Type', 'text/html; charset=utf-8');
   res.send(html);
 };
-
-
-

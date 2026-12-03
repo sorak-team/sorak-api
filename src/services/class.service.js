@@ -173,7 +173,6 @@ export class ClassService {
             select: { school_year_id: true, name: true, status: true },
           },
           teacher_classes: {
-            where: { left_at: null },
             orderBy: { assigned_at: 'asc' },
             include: {
               teacher: {
@@ -194,14 +193,22 @@ export class ClassService {
             where: {
               student: { deleted_at: null },
             },
-            select: { enrollment_id: true, left_at: true },
+            select: { enrollment_id: true, left_at: true, status: true },
           },
         },
       }),
     ]);
 
     const formatted = items.map((c) => {
-      const activeTeachers = c.teacher_classes.map((tc) => ({
+      const isCompletedYear =
+        c.school_year?.status === 'COMPLETED' || c.school_year?.status === 'ENDED';
+      const teacherAllocations = isCompletedYear
+        ? c.teacher_classes
+        : c.teacher_classes.some((tc) => tc.left_at === null)
+          ? c.teacher_classes.filter((tc) => tc.left_at === null)
+          : c.teacher_classes;
+
+      const activeTeachers = teacherAllocations.map((tc) => ({
         allocationId: tc.id.toString(),
         teacherId: tc.teacher.public_id || tc.teacher.teacher_id.toString(),
         publicId: tc.teacher.public_id,
@@ -213,10 +220,10 @@ export class ClassService {
       }));
 
       const primaryTeacher = activeTeachers[0] || null;
-      const isCompletedYear = c.school_year?.status === 'COMPLETED';
       const studentCount = isCompletedYear
         ? c.student_enrollments?.length || 0
-        : c.student_enrollments?.filter((e) => e.left_at === null).length || 0;
+        : c.student_enrollments?.filter((e) => e.left_at === null || e.status === 'COMPLETED')
+            .length || 0;
 
       return {
         id: c.public_id || c.class_id.toString(),
@@ -233,7 +240,10 @@ export class ClassService {
         avatarUrl: getClassPlanetUrl(c.age_group),
         description: c.description || '',
         teachersCount: activeTeachers.length,
-        teacher: activeTeachers.length > 0 ? activeTeachers.map((t) => t.fullName).join(', ') : 'Chưa phân công',
+        teacher:
+          activeTeachers.length > 0
+            ? activeTeachers.map((t) => t.fullName).join(', ')
+            : 'Chưa phân công',
         primaryTeacher: primaryTeacher || null,
         teachers: activeTeachers,
         capacity: 24,
@@ -298,7 +308,7 @@ export class ClassService {
           where: {
             student: { deleted_at: null },
           },
-          select: { enrollment_id: true, left_at: true },
+          select: { enrollment_id: true, left_at: true, status: true },
         },
       },
     });
@@ -307,15 +317,25 @@ export class ClassService {
       throw NotFound('Lớp học không tồn tại trên hệ thống');
     }
 
-    const activeAllocations = c.teacher_classes.filter((tc) => tc.left_at === null);
+    const isCompletedYear =
+      c.school_year?.status === 'COMPLETED' || c.school_year?.status === 'ENDED';
+    const activeAllocations =
+      isCompletedYear && c.teacher_classes.filter((tc) => tc.left_at === null).length === 0
+        ? c.teacher_classes
+        : c.teacher_classes.filter((tc) => tc.left_at === null);
 
     if (user && (user.role === 'TEACHER_GV' || user.role === 'TEACHER')) {
       const userSub = String(user.sub);
       const userAccId = user.accountId ? String(user.accountId) : null;
-      const isAssigned = activeAllocations.some((tc) => {
+      // Allow if active OR historically assigned to this class
+      const isAssigned = c.teacher_classes.some((tc) => {
         const t = tc.teacher;
         const acc = t?.account;
-        const accId = t?.account_id ? String(t.account_id) : acc?.account_id ? String(acc.account_id) : null;
+        const accId = t?.account_id
+          ? String(t.account_id)
+          : acc?.account_id
+            ? String(acc.account_id)
+            : null;
         const accPublicId = acc?.public_id ? String(acc.public_id) : null;
         const teacherPublicId = t?.public_id ? String(t.public_id) : null;
         const teacherId = t?.teacher_id ? String(t.teacher_id) : null;
@@ -335,10 +355,10 @@ export class ClassService {
       activeAllocations.map((tc) => tc.teacher.full_name).join(', ') || 'Chưa phân công';
 
     const capacity = 24;
-    const isCompletedYear = c.school_year?.status === 'COMPLETED';
     const studentCount = isCompletedYear
       ? c.student_enrollments?.length || 0
-      : c.student_enrollments?.filter((e) => e.left_at === null).length || 0;
+      : c.student_enrollments?.filter((e) => e.left_at === null || e.status === 'COMPLETED')
+          .length || 0;
 
     return {
       id: c.public_id || c.class_id.toString(),
@@ -400,9 +420,13 @@ export class ClassService {
       }
       schoolYearId = targetYear.school_year_id;
     } else {
-      const isSyUuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(String(schoolYearId));
+      const isSyUuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(
+        String(schoolYearId),
+      );
       targetYear = await prisma.schoolYear.findFirst({
-        where: isSyUuid ? { public_id: String(schoolYearId), deleted_at: null } : { school_year_id: BigInt(schoolYearId), deleted_at: null },
+        where: isSyUuid
+          ? { public_id: String(schoolYearId), deleted_at: null }
+          : { school_year_id: BigInt(schoolYearId), deleted_at: null },
       });
       if (!targetYear) {
         throw new NotFound('Năm học không tồn tại');
@@ -435,7 +459,9 @@ export class ClassService {
         },
       });
       if (roomConflict) {
-        throw new Conflict(`Phòng học '${data.roomNumber.trim()}' đã được xếp cho lớp '${roomConflict.name}' trong năm học này`);
+        throw new Conflict(
+          `Phòng học '${data.roomNumber.trim()}' đã được xếp cho lớp '${roomConflict.name}' trong năm học này`,
+        );
       }
     }
 
@@ -457,7 +483,10 @@ export class ClassService {
           description: data.description?.trim() || null,
         },
       });
-      logger.info({ classId: restored.class_id.toString(), name: restored.name }, 'Restored soft-deleted classroom');
+      logger.info(
+        { classId: restored.class_id.toString(), name: restored.name },
+        'Restored soft-deleted classroom',
+      );
       return this.getClassById(restored.public_id || restored.class_id.toString());
     }
 
@@ -494,7 +523,9 @@ export class ClassService {
       const clientTime = new Date(data.updatedAt || data.updated_at).getTime();
       const serverTime = new Date(classRecord.updated_at).getTime();
       if (!isNaN(clientTime) && !isNaN(serverTime) && Math.abs(serverTime - clientTime) > 1000) {
-        throw new Conflict('Thông tin lớp học đã được cập nhật ở phiên khác. Vui lòng tải lại dữ liệu trước khi chỉnh sửa.');
+        throw new Conflict(
+          'Thông tin lớp học đã được cập nhật ở phiên khác. Vui lòng tải lại dữ liệu trước khi chỉnh sửa.',
+        );
       }
     }
 
@@ -512,7 +543,9 @@ export class ClassService {
         },
       });
       if (roomConflict) {
-        throw new Conflict(`Phòng học '${data.roomNumber.trim()}' đã được xếp cho lớp '${roomConflict.name}' trong năm học này`);
+        throw new Conflict(
+          `Phòng học '${data.roomNumber.trim()}' đã được xếp cho lớp '${roomConflict.name}' trong năm học này`,
+        );
       }
     }
 
@@ -577,7 +610,9 @@ export class ClassService {
       const clientTime = new Date(data.updatedAt || data.updated_at).getTime();
       const serverTime = new Date(classRecord.updated_at).getTime();
       if (!isNaN(clientTime) && !isNaN(serverTime) && Math.abs(serverTime - clientTime) > 1000) {
-        throw new Conflict('Thông tin lớp học đã được cập nhật ở phiên khác. Vui lòng tải lại dữ liệu trước khi chỉnh sửa.');
+        throw new Conflict(
+          'Thông tin lớp học đã được cập nhật ở phiên khác. Vui lòng tải lại dữ liệu trước khi chỉnh sửa.',
+        );
       }
     }
 
@@ -595,7 +630,7 @@ export class ClassService {
             student_enrollments: true,
             attendances: true,
             sub_theme_activities: true,
-            theme_goals: true,
+            theme_contents: true,
             monthly_assessments: true,
             semester_assessments: true,
             class_transfers_from: true,
@@ -609,7 +644,7 @@ export class ClassService {
     const totalRelated = Object.values(counts).reduce((acc, c) => acc + (c || 0), 0);
     if (totalRelated > 0) {
       throw new BadRequest(
-        'Không thể xóa lớp học đã có dữ liệu liên quan (học sinh, giáo viên, thời khóa biểu, điểm danh, đánh giá...). Vui lòng kiểm tra lại.'
+        'Không thể xóa lớp học đã có dữ liệu liên quan (học sinh, giáo viên, thời khóa biểu, điểm danh, đánh giá...). Vui lòng kiểm tra lại.',
       );
     }
 
@@ -672,7 +707,8 @@ export class ClassService {
     const birth = new Date(dob);
     if (isNaN(birth.getTime())) return null;
     const ref = refDate ? new Date(refDate) : new Date('2026-09-01');
-    let months = (ref.getFullYear() - birth.getFullYear()) * 12 + (ref.getMonth() - birth.getMonth());
+    let months =
+      (ref.getFullYear() - birth.getFullYear()) * 12 + (ref.getMonth() - birth.getMonth());
     if (ref.getDate() < birth.getDate()) {
       months--;
     }
@@ -697,7 +733,13 @@ export class ClassService {
   _getGradeByAgeInYears(years) {
     if (years === null || years === undefined) return null;
     if (years >= 1 && years <= 2) {
-      return { key: 'NHA_TRE', label: 'Khối Nhà trẻ', minMonths: 24, maxMonths: 36, ageYears: years };
+      return {
+        key: 'NHA_TRE',
+        label: 'Khối Nhà trẻ',
+        minMonths: 24,
+        maxMonths: 36,
+        ageYears: years,
+      };
     }
     if (years === 3) {
       return { key: 'MAM', label: 'Khối Mầm', minMonths: 36, maxMonths: 48, ageYears: 3 };
@@ -766,9 +808,21 @@ export class ClassService {
       return grade;
     }
     if (years < 1) {
-      return { key: 'UNDER_AGE', label: 'Dưới 1 tuổi', minMonths: 0, maxMonths: 24, ageYears: years };
+      return {
+        key: 'UNDER_AGE',
+        label: 'Dưới 1 tuổi',
+        minMonths: 0,
+        maxMonths: 24,
+        ageYears: years,
+      };
     }
-    return { key: 'OVER_AGE', label: 'Trên 5 tuổi', minMonths: 72, maxMonths: 999, ageYears: years };
+    return {
+      key: 'OVER_AGE',
+      label: 'Trên 5 tuổi',
+      minMonths: 72,
+      maxMonths: 999,
+      ageYears: years,
+    };
   }
 
   /**
@@ -800,10 +854,7 @@ export class ClassService {
       const userSub = String(user.sub);
       const isAssigned = (classRecord.teacher_classes || []).some((tc) => {
         const acc = tc.teacher?.account;
-        return (
-          acc &&
-          (String(acc.account_id) === userSub || String(acc.public_id) === userSub)
-        );
+        return acc && (String(acc.account_id) === userSub || String(acc.public_id) === userSub);
       });
       if (!isAssigned) {
         throw Forbidden('Giáo viên chỉ có quyền xem lớp của mình');
@@ -882,8 +933,12 @@ export class ClassService {
         enrollmentStatus: e.status,
         leaveReason: e.leave_reason,
         globalStatus: e.student.status,
-        statusLabel: ENROLLMENT_STATUS_MAP[e.status]?.label || STATUS_MAP[e.student.status]?.label || 'Đang học',
-        statusColor: ENROLLMENT_STATUS_MAP[e.status]?.color || STATUS_MAP[e.student.status]?.color || 'gray',
+        statusLabel:
+          ENROLLMENT_STATUS_MAP[e.status]?.label ||
+          STATUS_MAP[e.student.status]?.label ||
+          'Đang học',
+        statusColor:
+          ENROLLMENT_STATUS_MAP[e.status]?.color || STATUS_MAP[e.student.status]?.color || 'gray',
         enrolledAt: e.enrolled_at,
         leftAt: e.left_at,
         currentClass: {
@@ -924,7 +979,17 @@ export class ClassService {
   /**
    * Get student pool for allocation into class
    */
-  async getStudentPool(classId, { search, previousClassGroup = 'ALL', ageGroup = 'ALL', status = 'UNASSIGNED', page = 1, limit = 100 } = {}) {
+  async getStudentPool(
+    classId,
+    {
+      search,
+      previousClassGroup = 'ALL',
+      ageGroup = 'ALL',
+      status = 'UNASSIGNED',
+      page = 1,
+      limit = 100,
+    } = {},
+  ) {
     const classRecord = await prisma.class.findFirst({
       where: { ...this._parseId(classId), deleted_at: null },
       include: { school_year: true },
@@ -985,7 +1050,7 @@ export class ClassService {
     for (const s of allStudents) {
       // Exclude students who ALREADY have an active class in this school year
       const activeEnrollmentThisYear = s.student_enrollments.find(
-        (e) => e.left_at === null && e.class?.school_year_id === schoolYearId
+        (e) => e.left_at === null && e.class?.school_year_id === schoolYearId,
       );
       if (activeEnrollmentThisYear) {
         continue;
@@ -997,7 +1062,7 @@ export class ClassService {
       const suitable = this._calculateSuitableGrade(s.date_of_birth, refDate);
       const isAgeEligible = this._isAgeEligible(s.date_of_birth, classRecord.age_group, refDate);
       const isAccountLinked = Boolean(
-        s.account_id && s.account && !s.account.deleted_at && s.account.is_active
+        s.account_id && s.account && !s.account.deleted_at && s.account.is_active,
       );
 
       // Previous class lookup (Must display the class from the previous school year, e.g. 2025-2026 for 2026-2027)
@@ -1006,7 +1071,7 @@ export class ClassService {
 
       if (previousSchoolYear) {
         prevEnrollment = s.student_enrollments.find(
-          (e) => e.class?.school_year_id === previousSchoolYear.school_year_id
+          (e) => e.class?.school_year_id === previousSchoolYear.school_year_id,
         );
       }
 
@@ -1014,7 +1079,7 @@ export class ClassService {
         prevEnrollment = s.student_enrollments.find(
           (e) =>
             e.class?.school_year &&
-            e.class.school_year.start_date < classRecord.school_year.start_date
+            e.class.school_year.start_date < classRecord.school_year.start_date,
         );
       }
 
@@ -1051,9 +1116,11 @@ export class ClassService {
         } else if (previousClassAgeGroup !== previousClassGroup) {
           const pLower = (previousClass || '').toLowerCase();
           const matchesFallback =
-            (previousClassGroup === 'NHA_TRE' && (pLower.includes('nhà trẻ') || pLower.includes('nha tre'))) ||
+            (previousClassGroup === 'NHA_TRE' &&
+              (pLower.includes('nhà trẻ') || pLower.includes('nha tre'))) ||
             (previousClassGroup === 'MAM' && (pLower.includes('mầm') || pLower.includes('mam'))) ||
-            (previousClassGroup === 'CHOI' && (pLower.includes('chồi') || pLower.includes('choi'))) ||
+            (previousClassGroup === 'CHOI' &&
+              (pLower.includes('chồi') || pLower.includes('choi'))) ||
             (previousClassGroup === 'LA' && (pLower.includes('lá') || pLower.includes('la')));
           if (!matchesFallback) {
             continue;
@@ -1131,7 +1198,8 @@ export class ClassService {
         OR: studentIds.map((id) => {
           const s = String(id).trim();
           if (/^\d+$/.test(s)) return { student_id: BigInt(s) };
-          if (/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(s)) return { public_id: s };
+          if (/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(s))
+            return { public_id: s };
           return { student_code: s };
         }),
         deleted_at: null,
@@ -1162,13 +1230,15 @@ export class ClassService {
       },
     });
     if (currentStudentCount + students.length > 40) {
-      throw new BadRequest('Việc phân lớp này sẽ làm số học sinh vượt quá giới hạn 40 học sinh của lớp.');
+      throw new BadRequest(
+        'Việc phân lớp này sẽ làm số học sinh vượt quá giới hạn 40 học sinh của lớp.',
+      );
     }
 
     // Check if any student does NOT have suitable age for this class's age bracket
     const refDate = classRecord.school_year?.start_date || new Date('2026-09-01');
     const ineligibleStudents = students.filter(
-      (s) => !this._isAgeEligible(s.date_of_birth, classRecord.age_group, refDate)
+      (s) => !this._isAgeEligible(s.date_of_birth, classRecord.age_group, refDate),
     );
     if (ineligibleStudents.length > 0) {
       throw new BadRequest('Độ tuổi học sinh không phù hợp với khối lớp được chọn.');
@@ -1192,7 +1262,7 @@ export class ClassService {
     if (existingEnrollments.length > 0) {
       const studentNames = existingEnrollments.map((e) => e.student.full_name).join(', ');
       throw new Conflict(
-        `Trong một năm học, mỗi học sinh chỉ được học 01 lớp. Học sinh (${studentNames}) hiện đã có lớp trong năm học này.`
+        `Trong một năm học, mỗi học sinh chỉ được học 01 lớp. Học sinh (${studentNames}) hiện đã có lớp trong năm học này.`,
       );
     }
 
@@ -1211,17 +1281,19 @@ export class ClassService {
       // 1. Gửi thông báo cho từng phụ huynh
       for (const st of students) {
         if (st.account_id) {
-          notificationService.emitSystemNotification({
-            recipientAccountIds: [st.account_id],
-            type: 'SCHOOL_ANNOUNCEMENT',
-            title: 'Thông báo phân lớp học sinh',
-            body: `Bé ${st.full_name} đã được phân công vào lớp ${classRecord.name} (Năm học ${classRecord.school_year?.name || ''}).`,
-            data: {
-              type: 'STUDENT_CLASS_ASSIGNED',
-              studentId: st.student_id.toString(),
-              classId: classRecord.class_id.toString(),
-            },
-          }).catch(() => {});
+          notificationService
+            .emitSystemNotification({
+              recipientAccountIds: [st.account_id],
+              type: 'SCHOOL_ANNOUNCEMENT',
+              title: 'Thông báo phân lớp học sinh',
+              body: `Bé ${st.full_name} đã được phân công vào lớp ${classRecord.name} (Năm học ${classRecord.school_year?.name || ''}).`,
+              data: {
+                type: 'STUDENT_CLASS_ASSIGNED',
+                studentId: st.student_id.toString(),
+                classId: classRecord.class_id.toString(),
+              },
+            })
+            .catch(() => {});
         }
       }
 
@@ -1230,17 +1302,19 @@ export class ClassService {
         .map((tc) => tc.teacher?.account_id)
         .filter(Boolean);
       if (teacherAccountIds.length > 0) {
-        notificationService.emitSystemNotification({
-          recipientAccountIds: teacherAccountIds,
-          type: 'SCHOOL_ANNOUNCEMENT',
-          title: 'Tiếp nhận học sinh mới',
-          body: `Lớp ${classRecord.name} vừa được bổ sung ${students.length} học sinh mới vào danh sách lớp.`,
-          data: {
-            type: 'STUDENT_CLASS_ASSIGNED',
-            classId: classRecord.class_id.toString(),
-            studentCount: students.length,
-          },
-        }).catch(() => {});
+        notificationService
+          .emitSystemNotification({
+            recipientAccountIds: teacherAccountIds,
+            type: 'SCHOOL_ANNOUNCEMENT',
+            title: 'Tiếp nhận học sinh mới',
+            body: `Lớp ${classRecord.name} vừa được bổ sung ${students.length} học sinh mới vào danh sách lớp.`,
+            data: {
+              type: 'STUDENT_CLASS_ASSIGNED',
+              classId: classRecord.class_id.toString(),
+              studentCount: students.length,
+            },
+          })
+          .catch(() => {});
       }
     } catch (e) {
       logger.warn({ error: e.message }, 'Failed to emit notification for student class assignment');
@@ -1270,7 +1344,7 @@ export class ClassService {
 
       if (now >= sem1StartDate) {
         throw new BadRequest(
-          'Không thể gỡ học sinh khỏi lớp khi năm học/học kỳ 1 đã bắt đầu. Vui lòng sử dụng tính năng chuyển lớp.'
+          'Không thể gỡ học sinh khỏi lớp khi năm học/học kỳ 1 đã bắt đầu. Vui lòng sử dụng tính năng chuyển lớp.',
         );
       }
     }
@@ -1279,8 +1353,8 @@ export class ClassService {
     const studentWhere = /^\d+$/.test(sStr)
       ? { student_id: BigInt(sStr) }
       : /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(sStr)
-      ? { public_id: sStr }
-      : { student_code: sStr };
+        ? { public_id: sStr }
+        : { student_code: sStr };
 
     const activeEnrollment = await prisma.studentEnrollment.findFirst({
       where: {
@@ -1324,7 +1398,7 @@ export class ClassService {
 
       if (now >= sem1StartDate) {
         throw new BadRequest(
-          'Không thể gỡ học sinh khỏi lớp khi năm học/học kỳ 1 đã bắt đầu. Vui lòng sử dụng tính năng chuyển lớp.'
+          'Không thể gỡ học sinh khỏi lớp khi năm học/học kỳ 1 đã bắt đầu. Vui lòng sử dụng tính năng chuyển lớp.',
         );
       }
     }
@@ -1334,7 +1408,8 @@ export class ClassService {
         OR: studentIds.map((id) => {
           const s = String(id).trim();
           if (/^\d+$/.test(s)) return { student_id: BigInt(s) };
-          if (/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(s)) return { public_id: s };
+          if (/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(s))
+            return { public_id: s };
           return { student_code: s };
         }),
       },
@@ -1459,14 +1534,13 @@ export class ClassService {
       if (search && search.trim()) {
         const q = search.trim().toLowerCase();
         const match =
-          s.full_name.toLowerCase().includes(q) ||
-          s.student_code.toLowerCase().includes(q);
+          s.full_name.toLowerCase().includes(q) || s.student_code.toLowerCase().includes(q);
         if (!match) continue;
       }
 
       // Check current year active enrollment
       const activeEnrollmentThisYear = s.student_enrollments.find(
-        (en) => en.class?.school_year_id === currentSchoolYearId
+        (en) => en.class?.school_year_id === currentSchoolYearId,
       );
 
       let currentStatus = 'UNASSIGNED';
@@ -1607,11 +1681,14 @@ export class ClassService {
     });
     if (!classRecord) throw new NotFound('Lớp học không tồn tại');
 
-    // 1. Current active teachers for this class
-    const activeAllocations = await prisma.teacherClass.findMany({
+    const isSchoolYearEnded =
+      classRecord.school_year?.status === 'COMPLETED' ||
+      classRecord.school_year?.status === 'ENDED';
+
+    // 1. Current & historical teachers for this class
+    const allocations = await prisma.teacherClass.findMany({
       where: {
         class_id: classRecord.class_id,
-        left_at: null,
         teacher: { deleted_at: null },
       },
       include: {
@@ -1619,91 +1696,119 @@ export class ClassService {
           include: { account: { select: { is_active: true, username: true } } },
         },
       },
-      orderBy: [{ assigned_at: 'asc' }],
+      orderBy: [{ assigned_at: 'desc' }],
     });
 
-    const activeTeachers = activeAllocations.map((tc) => ({
-      allocationId: tc.id.toString(),
-      teacherId: tc.teacher.public_id || tc.teacher.teacher_id.toString(),
-      employeeCode: tc.teacher.employee_code,
-      fullName: tc.teacher.full_name,
-      assignedAt: tc.assigned_at,
-      phone: tc.teacher.phone || '',
-      email: tc.teacher.email || '',
-      position: tc.teacher.position || 'Giáo viên',
-      workStatus: tc.teacher.work_status,
-      avatarUrl:
-        tc.teacher.avatar_url ||
-        `https://api.dicebear.com/9.x/initials/svg?seed=${encodeURIComponent(tc.teacher.full_name)}`,
-    }));
+    // Sort: active teachers first (left_at === null), then by assigned_at desc
+    allocations.sort((a, b) => {
+      if (a.left_at === null && b.left_at !== null) return -1;
+      if (a.left_at !== null && b.left_at === null) return 1;
+      return new Date(b.assigned_at) - new Date(a.assigned_at);
+    });
+
+    const activeTeachers = allocations.map((tc) => {
+      const isActive = tc.left_at === null && !isSchoolYearEnded;
+      return {
+        allocationId: tc.id.toString(),
+        teacherId: tc.teacher.public_id || tc.teacher.teacher_id.toString(),
+        employeeCode: tc.teacher.employee_code,
+        fullName: tc.teacher.full_name,
+        assignedAt: tc.assigned_at,
+        leftAt: tc.left_at,
+        leaveReason: tc.leave_reason,
+        isActive,
+        isEnded: tc.left_at !== null || isSchoolYearEnded,
+        phone: tc.teacher.phone || '',
+        email: tc.teacher.email || '',
+        position: tc.teacher.position || 'Giáo viên',
+        workStatus: tc.teacher.work_status,
+        avatarUrl:
+          tc.teacher.avatar_url ||
+          `https://api.dicebear.com/9.x/initials/svg?seed=${encodeURIComponent(tc.teacher.full_name)}`,
+      };
+    });
 
     // 2. Candidate teachers pool:
     // Only active teachers (not resigned) with an active linked account
-    const allTeachers = await prisma.teacher.findMany({
-      where: {
-        deleted_at: null,
-        work_status: { not: 'RESIGNED' },
-      },
-      include: {
-        account: {
-          select: {
-            is_active: true,
-            username: true,
-            deleted_at: true,
-          },
-        },
-        teacher_classes: {
+    const allTeachers = isSchoolYearEnded
+      ? []
+      : await prisma.teacher.findMany({
           where: {
-            left_at: null,
-            class: { school_year_id: classRecord.school_year_id },
+            deleted_at: null,
+            work_status: { not: 'RESIGNED' },
           },
-          include: { class: true },
-        },
-      },
-      orderBy: { employee_code: 'asc' },
-    });
+          include: {
+            account: {
+              select: {
+                is_active: true,
+                username: true,
+                deleted_at: true,
+              },
+            },
+            teacher_classes: {
+              where: {
+                left_at: null,
+                class: { school_year_id: classRecord.school_year_id },
+              },
+              include: { class: true },
+            },
+          },
+          orderBy: { employee_code: 'asc' },
+        });
 
-    const activeTeacherIds = new Set(activeTeachers.map((t) => t.teacherId));
+    const activeTeacherDbIds = new Set(
+      allocations.filter((tc) => tc.left_at === null).map((tc) => tc.teacher_id.toString()),
+    );
+    const activeTeacherPublicIds = new Set(
+      allocations
+        .filter((tc) => tc.left_at === null && tc.teacher.public_id)
+        .map((tc) => tc.teacher.public_id),
+    );
 
-    const poolTeachers = allTeachers
-      .filter((t) => {
-        // Position rule: strictly 'Giáo viên', excluding 'Hiệu trưởng', 'Phó hiệu trưởng', etc.
-        const pos = (t.position || '').trim().toLowerCase();
-        if (pos.includes('hiệu trưởng') || (pos && !pos.includes('giáo viên'))) {
-          return false;
-        }
+    const poolTeachers = isSchoolYearEnded
+      ? []
+      : allTeachers
+          .filter((t) => {
+            // Position rule: strictly 'Giáo viên', excluding 'Hiệu trưởng', 'Phó hiệu trưởng', etc.
+            const pos = (t.position || '').trim().toLowerCase();
+            if (pos.includes('hiệu trưởng') || (pos && !pos.includes('giáo viên'))) {
+              return false;
+            }
 
-        // Academic year rule: 1 teacher can only teach 1 class per school year
-        // Exclude teachers who already have an active class in this school year
-        if (t.teacher_classes.length > 0) {
-          return false;
-        }
+            // Academic year rule: 1 teacher can only teach 1 class per school year
+            // Exclude teachers who already have an active class in this school year
+            if (t.teacher_classes.length > 0) {
+              return false;
+            }
 
-        // Exclude teachers already assigned to this class
-        if (activeTeacherIds.has(t.teacher_id.toString())) {
-          return false;
-        }
+            // Exclude teachers already actively assigned to this class
+            if (
+              activeTeacherDbIds.has(t.teacher_id.toString()) ||
+              (t.public_id && activeTeacherPublicIds.has(t.public_id))
+            ) {
+              return false;
+            }
 
-        return true;
-      })
-      .map((t) => ({
-        teacherId: t.public_id || t.teacher_id.toString(),
-        employeeCode: t.employee_code,
-        fullName: t.full_name,
-        phone: t.phone || '',
-        email: t.email || '',
-        position: t.position || 'Giáo viên',
-        workStatus: t.work_status,
-        avatarUrl:
-          t.avatar_url ||
-          `https://api.dicebear.com/9.x/initials/svg?seed=${encodeURIComponent(t.full_name)}`,
-        isAssignedHere: false,
-        isAssignedElsewhere: false,
-        assignedClassName: null,
-        canAssign: true,
-      }));
+            return true;
+          })
+          .map((t) => ({
+            teacherId: t.public_id || t.teacher_id.toString(),
+            employeeCode: t.employee_code,
+            fullName: t.full_name,
+            phone: t.phone || '',
+            email: t.email || '',
+            position: t.position || 'Giáo viên',
+            workStatus: t.work_status,
+            avatarUrl:
+              t.avatar_url ||
+              `https://api.dicebear.com/9.x/initials/svg?seed=${encodeURIComponent(t.full_name)}`,
+            isAssignedHere: false,
+            isAssignedElsewhere: false,
+            assignedClassName: null,
+            canAssign: true,
+          }));
 
-    const isSchoolYearEnded = classRecord.school_year?.status === 'COMPLETED' || classRecord.school_year?.status === 'ENDED';
+    const currentlyActiveCount = allocations.filter((tc) => tc.left_at === null).length;
 
     return {
       class: {
@@ -1711,12 +1816,14 @@ export class ClassService {
         name: classRecord.name,
         gradeLabel: GRADE_LABELS[classRecord.age_group] || classRecord.age_group,
         academicYear: classRecord.school_year?.name,
+        isCompleted: isSchoolYearEnded,
       },
       summary: {
         total: activeTeachers.length,
+        activeCount: isSchoolYearEnded ? 0 : currentlyActiveCount,
         recommendedCount: 2,
         maxTeachersCount: 3,
-        canAddMoreTeachers: activeTeachers.length < 3 && !isSchoolYearEnded,
+        canAddMoreTeachers: currentlyActiveCount < 3 && !isSchoolYearEnded,
         isSchoolYearEnded,
       },
       activeTeachers,
@@ -1764,10 +1871,7 @@ export class ClassService {
       const userSub = String(user.sub);
       const isAssigned = (classRecord.teacher_classes || []).some((tc) => {
         const acc = tc.teacher?.account;
-        return (
-          acc &&
-          (String(acc.account_id) === userSub || String(acc.public_id) === userSub)
-        );
+        return acc && (String(acc.account_id) === userSub || String(acc.public_id) === userSub);
       });
       if (!isAssigned) {
         throw new Forbidden('Giáo viên chỉ có quyền xem yêu cầu chuyển lớp của lớp mình');
@@ -1783,10 +1887,7 @@ export class ClassService {
     } else if (direction === 'IN') {
       where.to_class_id = classRecord.class_id;
     } else {
-      where.OR = [
-        { from_class_id: classRecord.class_id },
-        { to_class_id: classRecord.class_id },
-      ];
+      where.OR = [{ from_class_id: classRecord.class_id }, { to_class_id: classRecord.class_id }];
     }
 
     if (status && status !== 'ALL') {
@@ -1824,7 +1925,7 @@ export class ClassService {
         studentCode: t.student.student_code,
         studentName: t.student.full_name,
         studentAvatar:
-          (t.student.avatar_url && !t.student.avatar_url.includes('api.dicebear.com'))
+          t.student.avatar_url && !t.student.avatar_url.includes('api.dicebear.com')
             ? t.student.avatar_url
             : `https://api.dicebear.com/10.x/critters/svg?seed=${encodeURIComponent(t.student.student_code || t.student.full_name)}&backgroundColor=ff2e63,00c2a8,ffb300,3d5afe,8e24aa,00e676`,
         fromClassId: t.from_class?.public_id || t.from_class_id.toString(),
@@ -1931,10 +2032,7 @@ export class ClassService {
       }
 
       andConditions.push({
-        OR: [
-          { from_class_id: { in: teacherClassIds } },
-          { to_class_id: { in: teacherClassIds } },
-        ],
+        OR: [{ from_class_id: { in: teacherClassIds } }, { to_class_id: { in: teacherClassIds } }],
       });
     }
 
@@ -1954,8 +2052,16 @@ export class ClassService {
       } else {
         andConditions.push({
           OR: [
-            { from_class: { school_year: { name: { contains: String(schoolYearId), mode: 'insensitive' } } } },
-            { to_class: { school_year: { name: { contains: String(schoolYearId), mode: 'insensitive' } } } },
+            {
+              from_class: {
+                school_year: { name: { contains: String(schoolYearId), mode: 'insensitive' } },
+              },
+            },
+            {
+              to_class: {
+                school_year: { name: { contains: String(schoolYearId), mode: 'insensitive' } },
+              },
+            },
           ],
         });
       }
@@ -1994,12 +2100,14 @@ export class ClassService {
       studentCode: t.student.student_code,
       studentName: t.student.full_name,
       studentAvatar:
-        (t.student.avatar_url && !t.student.avatar_url.includes('api.dicebear.com'))
+        t.student.avatar_url && !t.student.avatar_url.includes('api.dicebear.com')
           ? t.student.avatar_url
           : `https://api.dicebear.com/10.x/critters/svg?seed=${encodeURIComponent(t.student.student_code || t.student.full_name)}&backgroundColor=ff2e63,00c2a8,ffb300,3d5afe,8e24aa,00e676`,
       fromClassId: t.from_class?.public_id || t.from_class_id.toString(),
       fromClassName: t.from_class.name,
-      fromClassSchoolYearId: t.from_class?.school_year_id ? t.from_class.school_year_id.toString() : '',
+      fromClassSchoolYearId: t.from_class?.school_year_id
+        ? t.from_class.school_year_id.toString()
+        : '',
       fromClassSchoolYear: t.from_class.school_year?.name || '',
       toClassId: t.to_class?.public_id || t.to_class_id.toString(),
       toClassName: t.to_class.name,
@@ -2007,7 +2115,9 @@ export class ClassService {
       toClassSchoolYear: t.to_class.school_year?.name || '',
       schoolYearId: t.from_class?.school_year_id
         ? t.from_class.school_year_id.toString()
-        : (t.to_class?.school_year_id ? t.to_class.school_year_id.toString() : ''),
+        : t.to_class?.school_year_id
+          ? t.to_class.school_year_id.toString()
+          : '',
       schoolYearName: t.from_class.school_year?.name || t.to_class.school_year?.name || '',
       status: t.status,
       transferDate: t.transfer_date,
@@ -2100,17 +2210,11 @@ export class ClassService {
       const userSub = String(user.sub);
       const isAssignedFrom = (t.from_class?.teacher_classes || []).some((tc) => {
         const acc = tc.teacher?.account;
-        return (
-          acc &&
-          (String(acc.account_id) === userSub || String(acc.public_id) === userSub)
-        );
+        return acc && (String(acc.account_id) === userSub || String(acc.public_id) === userSub);
       });
       const isAssignedTo = (t.to_class?.teacher_classes || []).some((tc) => {
         const acc = tc.teacher?.account;
-        return (
-          acc &&
-          (String(acc.account_id) === userSub || String(acc.public_id) === userSub)
-        );
+        return acc && (String(acc.account_id) === userSub || String(acc.public_id) === userSub);
       });
       if (!isAssignedFrom && !isAssignedTo) {
         throw new Forbidden(
@@ -2130,7 +2234,7 @@ export class ClassService {
       studentDob: t.student.date_of_birth,
       studentGender: t.student.gender,
       studentAvatar:
-        (t.student.avatar_url && !t.student.avatar_url.includes('api.dicebear.com'))
+        t.student.avatar_url && !t.student.avatar_url.includes('api.dicebear.com')
           ? t.student.avatar_url
           : `https://api.dicebear.com/10.x/critters/svg?seed=${encodeURIComponent(t.student.student_code || t.student.full_name)}&backgroundColor=ff2e63,00c2a8,ffb300,3d5afe,8e24aa,00e676`,
       parentName: primaryParent?.full_name || '',
@@ -2140,7 +2244,9 @@ export class ClassService {
       fromClassName: t.from_class.name,
       fromClassRoom: t.from_class.room_number || '',
       fromClassAgeGroup: t.from_class.age_group || '',
-      fromClassSchoolYearId: t.from_class?.school_year_id ? t.from_class.school_year_id.toString() : '',
+      fromClassSchoolYearId: t.from_class?.school_year_id
+        ? t.from_class.school_year_id.toString()
+        : '',
       fromClassSchoolYear: t.from_class.school_year?.name || '',
       toClassId: t.to_class?.public_id || t.to_class_id.toString(),
       toClassName: t.to_class.name,
@@ -2150,7 +2256,9 @@ export class ClassService {
       toClassSchoolYear: t.to_class.school_year?.name || '',
       schoolYearId: t.from_class?.school_year_id
         ? t.from_class.school_year_id.toString()
-        : (t.to_class?.school_year_id ? t.to_class.school_year_id.toString() : ''),
+        : t.to_class?.school_year_id
+          ? t.to_class.school_year_id.toString()
+          : '',
       schoolYearName: t.from_class.school_year?.name || t.to_class.school_year?.name || '',
       status: t.status,
       transferDate: t.transfer_date,
@@ -2178,10 +2286,21 @@ export class ClassService {
     }
     const today = new Date();
     today.setHours(0, 0, 0, 0);
+    const dayOfWeek = today.getDay();
+    const daysToNextMonday = dayOfWeek === 0 ? 1 : 8 - dayOfWeek;
+    const nextMonday = new Date(today);
+    nextMonday.setDate(today.getDate() + daysToNextMonday);
+
     const targetDate = new Date(transferDate);
+    if (Number.isNaN(targetDate.getTime())) {
+      throw new BadRequest('Ngày dự kiến chuyển lớp không hợp lệ');
+    }
     targetDate.setHours(0, 0, 0, 0);
-    if (targetDate < today) {
-      throw new BadRequest('Ngày dự kiến chuyển lớp phải từ hôm nay trở đi (nằm ở hiện tại hoặc tương lai)');
+    if (targetDate < nextMonday) {
+      throw new BadRequest('Ngày hiệu lực chuyển lớp chỉ được chọn Thứ 2 từ tuần sau trở đi');
+    }
+    if (targetDate.getDay() !== 1) {
+      throw new BadRequest('Ngày hiệu lực chuyển lớp bắt buộc phải là Thứ 2 đầu tuần mới');
     }
 
     const classRecord = await prisma.class.findFirst({
@@ -2204,7 +2323,10 @@ export class ClassService {
     });
     if (!classRecord) throw new NotFound('Lớp học không tồn tại');
 
-    if (classRecord.school_year?.status === 'COMPLETED' || classRecord.school_year?.status === 'ENDED') {
+    if (
+      classRecord.school_year?.status === 'COMPLETED' ||
+      classRecord.school_year?.status === 'ENDED'
+    ) {
       throw new BadRequest('Năm học đã kết thúc. Không thể tạo yêu cầu chuyển lớp.');
     }
 
@@ -2212,10 +2334,7 @@ export class ClassService {
       const userSub = String(user.sub);
       const isAssigned = (classRecord.teacher_classes || []).some((tc) => {
         const acc = tc.teacher?.account;
-        return (
-          acc &&
-          (String(acc.account_id) === userSub || String(acc.public_id) === userSub)
-        );
+        return acc && (String(acc.account_id) === userSub || String(acc.public_id) === userSub);
       });
       if (!isAssigned) {
         throw new Forbidden(
@@ -2234,10 +2353,14 @@ export class ClassService {
 
     // BR-43 (Phạm vi chuyển lớp): Chuyển lớp trong cùng một Năm học và cùng khối
     if (classRecord.school_year_id !== toClass.school_year_id) {
-      throw new BadRequest('Theo quy định, việc chuyển lớp chỉ được thực hiện giữa hai lớp trong cùng một Năm học.');
+      throw new BadRequest(
+        'Theo quy định, việc chuyển lớp chỉ được thực hiện giữa hai lớp trong cùng một Năm học.',
+      );
     }
     if (classRecord.age_group !== toClass.age_group) {
-      throw new BadRequest('Theo quy định, việc chuyển lớp chỉ được thực hiện giữa các lớp thuộc cùng một Khối học.');
+      throw new BadRequest(
+        'Theo quy định, việc chuyển lớp chỉ được thực hiện giữa các lớp thuộc cùng một Khối học.',
+      );
     }
 
     const student = await prisma.student.findFirst({
@@ -2302,22 +2425,27 @@ export class ClassService {
     }
 
     // Notification 6: Create Transfer Request (GV/BGH tạo yêu cầu chuyển lớp -> BGH)
-    notificationService.getPrincipalAccountIds().then((bghIds) => {
-      if (bghIds.length > 0) {
-        notificationService.emitSystemNotification({
-          recipientAccountIds: bghIds,
-          creatorAccountId: creatorId,
-          type: 'SCHOOL_ANNOUNCEMENT',
-          title: 'Yêu cầu chuyển lớp mới',
-          body: `Có yêu cầu chuyển lớp cho bé ${created.student.full_name} từ lớp ${created.from_class.name} sang lớp ${created.to_class.name}.`,
-          data: {
-            type: 'TRANSFER_REQUEST_CREATED',
-            transferId: created.transfer_id.toString(),
-            studentId: created.student_id.toString(),
-          },
-        }).catch(() => {});
-      }
-    }).catch(() => {});
+    notificationService
+      .getPrincipalAccountIds()
+      .then((bghIds) => {
+        if (bghIds.length > 0) {
+          notificationService
+            .emitSystemNotification({
+              recipientAccountIds: bghIds,
+              creatorAccountId: creatorId,
+              type: 'SCHOOL_ANNOUNCEMENT',
+              title: 'Yêu cầu chuyển lớp mới',
+              body: `Có yêu cầu chuyển lớp cho bé ${created.student.full_name} từ lớp ${created.from_class.name} sang lớp ${created.to_class.name}.`,
+              data: {
+                type: 'TRANSFER_REQUEST_CREATED',
+                transferId: created.transfer_id.toString(),
+                studentId: created.student_id.toString(),
+              },
+            })
+            .catch(() => {});
+        }
+      })
+      .catch(() => {});
 
     return {
       id: created.public_id || created.transfer_id.toString(),
@@ -2357,7 +2485,9 @@ export class ClassService {
    */
   async rejectTransferRequest(transferId, { rejectedReason } = {}, approverAccountId, user = null) {
     if (user && user.role === 'TEACHER_GV') {
-      throw new Forbidden('Giáo viên không có quyền từ chối yêu cầu chuyển lớp. Chức năng này chỉ dành cho Ban Giám Hiệu.');
+      throw new Forbidden(
+        'Giáo viên không có quyền từ chối yêu cầu chuyển lớp. Chức năng này chỉ dành cho Ban Giám Hiệu.',
+      );
     }
     const transfer = await prisma.classTransfer.findFirst({
       where: { ...this._parseTransferId(transferId), deleted_at: null },
@@ -2365,7 +2495,9 @@ export class ClassService {
     });
     if (!transfer) throw new NotFound('Không tìm thấy yêu cầu chuyển lớp');
     if (transfer.status !== 'PENDING') {
-      throw new BadRequest('Chỉ có thể từ chối yêu cầu chuyển lớp đang ở trạng thái chờ duyệt (PENDING)');
+      throw new BadRequest(
+        'Chỉ có thể từ chối yêu cầu chuyển lớp đang ở trạng thái chờ duyệt (PENDING)',
+      );
     }
 
     const approverId = await this._resolveAccountId(approverAccountId);
@@ -2382,18 +2514,20 @@ export class ClassService {
     // Notification 8: Reject Transfer Request (BGH từ chối chuyển lớp -> Người tạo yêu cầu)
     if (transfer.created_by) {
       const reasonText = updated.rejected_reason ? ` Lý do: ${updated.rejected_reason}` : '';
-      notificationService.emitSystemNotification({
-        recipientAccountIds: [transfer.created_by],
-        creatorAccountId: approverId,
-        type: 'SCHOOL_ANNOUNCEMENT',
-        title: 'Yêu cầu chuyển lớp bị từ chối',
-        body: `Yêu cầu chuyển lớp cho bé ${transfer.student?.full_name} đã bị Ban Giám Hiệu từ chối.${reasonText}`,
-        data: {
-          type: 'TRANSFER_REQUEST_REJECTED',
-          transferId: transfer.transfer_id.toString(),
-          reason: updated.rejected_reason,
-        },
-      }).catch(() => {});
+      notificationService
+        .emitSystemNotification({
+          recipientAccountIds: [transfer.created_by],
+          creatorAccountId: approverId,
+          type: 'SCHOOL_ANNOUNCEMENT',
+          title: 'Yêu cầu chuyển lớp bị từ chối',
+          body: `Yêu cầu chuyển lớp cho bé ${transfer.student?.full_name} đã bị Ban Giám Hiệu từ chối.${reasonText}`,
+          data: {
+            type: 'TRANSFER_REQUEST_REJECTED',
+            transferId: transfer.transfer_id.toString(),
+            reason: updated.rejected_reason,
+          },
+        })
+        .catch(() => {});
     }
 
     return {
@@ -2434,7 +2568,9 @@ export class ClassService {
     });
     if (!transfer) throw new NotFound('Không tìm thấy yêu cầu chuyển lớp');
     if (transfer.status !== 'PENDING') {
-      throw new BadRequest('Chỉ có thể hủy yêu cầu chuyển lớp đang ở trạng thái chờ duyệt (PENDING)');
+      throw new BadRequest(
+        'Chỉ có thể hủy yêu cầu chuyển lớp đang ở trạng thái chờ duyệt (PENDING)',
+      );
     }
 
     // Role check: Teacher must belong to the from_class or be the creator
@@ -2444,7 +2580,10 @@ export class ClassService {
         const acc = tc.teacher?.account;
         return acc && (String(acc.account_id) === userSub || String(acc.public_id) === userSub);
       });
-      const isCreator = transfer.creator && (String(transfer.creator.account_id) === userSub || String(transfer.creator.public_id) === userSub);
+      const isCreator =
+        transfer.creator &&
+        (String(transfer.creator.account_id) === userSub ||
+          String(transfer.creator.public_id) === userSub);
       if (!isAssigned && !isCreator) {
         throw new Forbidden('Giáo viên chỉ có quyền hủy yêu cầu chuyển lớp do lớp mình phụ trách');
       }
@@ -2468,7 +2607,13 @@ export class ClassService {
   /**
    * Approve or reject/cancel a transfer request
    */
-  async updateTransferStatus(classId, transferId, { status, rejectedReason }, approverAccountId, user = null) {
+  async updateTransferStatus(
+    classId,
+    transferId,
+    { status, rejectedReason },
+    approverAccountId,
+    user = null,
+  ) {
     if (status === 'REJECTED') {
       return this.rejectTransferRequest(transferId, { rejectedReason }, approverAccountId, user);
     }
@@ -2486,66 +2631,41 @@ export class ClassService {
     });
     if (!transfer) throw new NotFound('Không tìm thấy yêu cầu chuyển lớp');
     if (transfer.status !== 'PENDING') {
-      throw new BadRequest('Chỉ có thể phê duyệt yêu cầu chuyển lớp đang ở trạng thái chờ duyệt (PENDING)');
+      throw new BadRequest(
+        'Chỉ có thể phê duyệt yêu cầu chuyển lớp đang ở trạng thái chờ duyệt (PENDING)',
+      );
     }
 
     const approverId = await this._resolveAccountId(approverAccountId);
 
     if (status === 'APPROVED') {
-      const tDate = new Date();
+      const now = new Date();
+      const todayMidnight = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+      const effectiveDate = transfer.transfer_date
+        ? new Date(transfer.transfer_date)
+        : todayMidnight;
+      const effectiveMidnight = new Date(
+        effectiveDate.getFullYear(),
+        effectiveDate.getMonth(),
+        effectiveDate.getDate(),
+      );
+      const isDueNow = effectiveMidnight <= todayMidnight;
+
       await prisma.$transaction(async (tx) => {
-        // 1. Close enrollment in from_class
-        await tx.studentEnrollment.updateMany({
-          where: {
-            student_id: transfer.student_id,
-            class_id: transfer.from_class_id,
-            left_at: null,
-          },
-          data: {
-            left_at: tDate,
-            status: 'TRANSFERRED_CLASS',
-            leave_reason: transfer.reason || 'Chuyển lớp',
-          },
-        });
-
-        // 2. Create new enrollment in to_class
-        await tx.studentEnrollment.create({
-          data: {
-            student_id: transfer.student_id,
-            class_id: transfer.to_class_id,
-            enrolled_at: tDate,
-            status: 'ENROLLED',
-          },
-        });
-
-        // 3. Mark transfer approved
+        // 1. Mark transfer approved
         await tx.classTransfer.update({
           where: { transfer_id: transfer.transfer_id },
           data: {
             status: 'APPROVED',
             approved_by: approverId,
-            approved_at: tDate,
+            approved_at: now,
           },
         });
 
-        // 4. Update health records recorded on or after transfer date to the active teacher of to_class
-        const toClassTeachers = await tx.teacherClass.findMany({
-          where: { class_id: transfer.to_class_id, left_at: null },
-          include: { teacher: true },
-        });
-        const targetTeacherAccId = toClassTeachers.find((tc) => tc.teacher?.account_id)?.teacher?.account_id;
-        if (targetTeacherAccId) {
-          const transDate = transfer.transfer_date ? new Date(transfer.transfer_date) : tDate;
-          transDate.setHours(0, 0, 0, 0);
-          await tx.healthAssessment.updateMany({
-            where: {
-              student_id: transfer.student_id,
-              assessment_date: { gte: transDate },
-            },
-            data: {
-              recorded_by: targetTeacherAccId,
-            },
-          });
+        // 2. Only move enrollment immediately if transfer_date is today or earlier;
+        //    otherwise it stays in from_class until the scheduled Monday.
+        if (isDueNow) {
+          await this._applyTransferEnrollment(tx, transfer);
         }
       });
 
@@ -2554,7 +2674,8 @@ export class ClassService {
         try {
           const recipientSet = new Set();
           if (transfer.created_by) recipientSet.add(transfer.created_by.toString());
-          if (transfer.student?.account_id) recipientSet.add(transfer.student.account_id.toString());
+          if (transfer.student?.account_id)
+            recipientSet.add(transfer.student.account_id.toString());
 
           const [fromTeachers, toTeachers] = await Promise.all([
             notificationService.getClassTeacherAccountIds(transfer.from_class_id),
@@ -2584,6 +2705,110 @@ export class ClassService {
     }
 
     return { success: true, status };
+  }
+
+  /**
+   * Execute enrollment & monthly assessment ownership switch for an approved transfer
+   */
+  async _applyTransferEnrollment(tx, transfer) {
+    const effectiveDate = transfer.transfer_date ? new Date(transfer.transfer_date) : new Date();
+    const effectiveMidnight = new Date(
+      Date.UTC(
+        effectiveDate.getUTCFullYear(),
+        effectiveDate.getUTCMonth(),
+        effectiveDate.getUTCDate(),
+      ),
+    );
+
+    // 1. Close active enrollment in from_class
+    await tx.studentEnrollment.updateMany({
+      where: {
+        student_id: transfer.student_id,
+        class_id: transfer.from_class_id,
+        left_at: null,
+      },
+      data: {
+        left_at: effectiveMidnight,
+        status: 'TRANSFERRED_CLASS',
+        leave_reason: transfer.reason || 'Chuyển lớp',
+      },
+    });
+
+    // 2. Upsert enrollment in to_class (handles transferring back to a previous class safely)
+    await tx.studentEnrollment.upsert({
+      where: {
+        student_id_class_id: {
+          student_id: transfer.student_id,
+          class_id: transfer.to_class_id,
+        },
+      },
+      update: {
+        enrolled_at: effectiveMidnight,
+        left_at: null,
+        status: 'ENROLLED',
+        leave_reason: null,
+      },
+      create: {
+        student_id: transfer.student_id,
+        class_id: transfer.to_class_id,
+        enrolled_at: effectiveMidnight,
+        status: 'ENROLLED',
+      },
+    });
+
+    // 3. Reassign in-progress MonthlyAssessment of the transfer month to to_class_id
+    //    so the new teacher can continue checking remaining weeks & publish.
+    const tMonth = effectiveMidnight.getUTCMonth() + 1;
+    const tYear = effectiveMidnight.getUTCFullYear();
+    await tx.monthlyAssessment.updateMany({
+      where: {
+        student_id: transfer.student_id,
+        class_id: transfer.from_class_id,
+        month: tMonth,
+        year: tYear,
+      },
+      data: {
+        class_id: transfer.to_class_id,
+      },
+    });
+  }
+
+  /**
+   * Apply all APPROVED class transfers whose transfer_date <= today
+   */
+  async applyDueClassTransfers() {
+    const now = new Date();
+    const todayEnd = new Date(
+      Date.UTC(now.getFullYear(), now.getMonth(), now.getDate(), 23, 59, 59, 999),
+    );
+
+    const dueTransfers = await prisma.classTransfer.findMany({
+      where: {
+        status: 'APPROVED',
+        deleted_at: null,
+        transfer_date: { lte: todayEnd },
+      },
+      orderBy: { transfer_date: 'asc' },
+    });
+
+    let appliedCount = 0;
+    for (const transfer of dueTransfers) {
+      const stillInOldClass = await prisma.studentEnrollment.findFirst({
+        where: {
+          student_id: transfer.student_id,
+          class_id: transfer.from_class_id,
+          left_at: null,
+          status: 'ENROLLED',
+        },
+      });
+      if (!stillInOldClass) continue;
+
+      await prisma.$transaction(async (tx) => {
+        await this._applyTransferEnrollment(tx, transfer);
+      });
+      appliedCount++;
+    }
+    return appliedCount;
   }
 
   /**
@@ -2634,9 +2859,7 @@ export class ClassService {
         stt: index + 1,
         studentCode: s.student_code,
         fullName: s.full_name,
-        dateOfBirth: s.date_of_birth
-          ? new Date(s.date_of_birth).toLocaleDateString('vi-VN')
-          : '',
+        dateOfBirth: s.date_of_birth ? new Date(s.date_of_birth).toLocaleDateString('vi-VN') : '',
         gender: s.gender === 'MALE' ? 'Nam' : 'Nữ',
         ethnic: s.ethnic || 'Kinh',
         placeOfBirth: s.place_of_birth || '',
@@ -2708,15 +2931,29 @@ export class ClassService {
       },
     });
 
-    const targetDateMidnight = new Date(Date.UTC(targetDate.getUTCFullYear(), targetDate.getUTCMonth(), targetDate.getUTCDate()));
+    const targetDateMidnight = new Date(
+      Date.UTC(targetDate.getUTCFullYear(), targetDate.getUTCMonth(), targetDate.getUTCDate()),
+    );
 
     const activeEnrollments = enrollments.filter((enr) => {
       if (enr.left_at) {
-        const leftMidnight = new Date(Date.UTC(enr.left_at.getUTCFullYear(), enr.left_at.getUTCMonth(), enr.left_at.getUTCDate()));
+        const leftMidnight = new Date(
+          Date.UTC(
+            enr.left_at.getUTCFullYear(),
+            enr.left_at.getUTCMonth(),
+            enr.left_at.getUTCDate(),
+          ),
+        );
         if (targetDateMidnight >= leftMidnight) return false;
       }
       if (enr.enrolled_at) {
-        const enrMidnight = new Date(Date.UTC(enr.enrolled_at.getUTCFullYear(), enr.enrolled_at.getUTCMonth(), enr.enrolled_at.getUTCDate()));
+        const enrMidnight = new Date(
+          Date.UTC(
+            enr.enrolled_at.getUTCFullYear(),
+            enr.enrolled_at.getUTCMonth(),
+            enr.enrolled_at.getUTCDate(),
+          ),
+        );
         if (targetDateMidnight < enrMidnight) return false;
       }
       return true;
@@ -2789,12 +3026,13 @@ export class ClassService {
         activity_id: act.activity_id,
         activity: act,
         routine_slot: act.routine_slot,
+        isFallback: true,
       }));
     }
 
     const activityList = scheduledSlots.map((s) => ({
       activityId: s.activity_id.toString(),
-      slotId: s.id.toString(),
+      slotId: s.isFallback ? null : s.id.toString(),
       title: s.activity?.title || 'Hoạt động giáo dục',
       routineSlot: s.routine_slot || s.activity?.routine_slot,
     }));
@@ -2816,7 +3054,12 @@ export class ClassService {
       if (!assessMap.has(sId)) {
         assessMap.set(sId, new Map());
       }
-      assessMap.get(sId).set(da.activity_id.toString(), da);
+      const sMap = assessMap.get(sId);
+      if (da.sub_theme_activity_id) {
+        sMap.set(`slot:${da.sub_theme_activity_id.toString()}`, da);
+      } else if (!sMap.has(da.activity_id.toString())) {
+        sMap.set(da.activity_id.toString(), da);
+      }
     });
 
     // 5. Construct student rows
@@ -2847,7 +3090,10 @@ export class ClassService {
       else notRecordedCount++;
 
       const checkInFormatted = att?.check_in_time
-        ? new Date(att.check_in_time).toLocaleTimeString('vi-VN', { hour: '2-digit', minute: '2-digit' })
+        ? new Date(att.check_in_time).toLocaleTimeString('vi-VN', {
+            hour: '2-digit',
+            minute: '2-digit',
+          })
         : null;
 
       // Health
@@ -2858,14 +3104,19 @@ export class ClassService {
 
       const heightVal = latestH ? Number(latestH.height) : 85.0;
       const weightVal = latestH ? Number(latestH.weight) : 12.0;
-      const bmiVal = latestH ? Number(latestH.bmi) : Number((weightVal / ((heightVal / 100) ** 2)).toFixed(2));
+      const bmiVal = latestH
+        ? Number(latestH.bmi)
+        : Number((weightVal / (heightVal / 100) ** 2).toFixed(2));
       const healthNotes = exactH?.notes || latestH?.notes || 'Bình thường, thể trạng tốt';
 
       // Assessments
       const studentAssessMap = assessMap.get(sId) || new Map();
       const studentAssessments = activityList.map((act) => {
-        const da = studentAssessMap.get(act.activityId);
+        const da =
+          (act.slotId ? studentAssessMap.get(`slot:${act.slotId}`) : null) ||
+          studentAssessMap.get(act.activityId);
         return {
+          slotId: act.slotId,
           activityId: act.activityId,
           activityTitle: act.title,
           routineSlot: act.routineSlot,
@@ -2938,7 +3189,6 @@ export class ClassService {
       include: {
         school_year: true,
         teacher_classes: {
-          where: { left_at: null },
           include: {
             teacher: {
               select: { teacher_id: true, full_name: true, account_id: true },
@@ -2951,8 +3201,12 @@ export class ClassService {
 
     // 0. Semester bounds & availability calculations
     const schoolYear = classRecord.school_year;
-    const s1Start = schoolYear?.start_date ? new Date(schoolYear.start_date) : new Date('2026-09-07');
-    const s1End = schoolYear?.semester_1_end_date ? new Date(schoolYear.semester_1_end_date) : new Date('2027-01-15');
+    const s1Start = schoolYear?.start_date
+      ? new Date(schoolYear.start_date)
+      : new Date('2026-09-07');
+    const s1End = schoolYear?.semester_1_end_date
+      ? new Date(schoolYear.semester_1_end_date)
+      : new Date('2027-01-15');
     const s2End = schoolYear?.end_date ? new Date(schoolYear.end_date) : new Date('2027-05-31');
     const s2Start = new Date(s1End);
     s2Start.setDate(s2Start.getDate() + 1);
@@ -2963,7 +3217,12 @@ export class ClassService {
 
     // Determine target semester: 'SEMESTER_1' | 'SEMESTER_2' | 'ALL'
     let selectedSemester = semester;
-    if (!selectedSemester || (selectedSemester !== 'SEMESTER_1' && selectedSemester !== 'SEMESTER_2' && selectedSemester !== 'ALL')) {
+    if (
+      !selectedSemester ||
+      (selectedSemester !== 'SEMESTER_1' &&
+        selectedSemester !== 'SEMESTER_2' &&
+        selectedSemester !== 'ALL')
+    ) {
       selectedSemester = isSem2Available ? 'SEMESTER_2' : 'SEMESTER_1';
     }
 
@@ -2985,8 +3244,8 @@ export class ClassService {
         selectedSemester === 'SEMESTER_1'
           ? `${formatVN(s1Start)} – ${formatVN(s1End)}`
           : selectedSemester === 'SEMESTER_2'
-          ? `${formatVN(s2Start)} – ${formatVN(s2End)}`
-          : `${formatVN(s1Start)} – ${formatVN(s2End)}`,
+            ? `${formatVN(s2Start)} – ${formatVN(s2End)}`
+            : `${formatVN(s1Start)} – ${formatVN(s2End)}`,
     };
 
     let dateRangeFilter = null;
@@ -3004,11 +3263,17 @@ export class ClassService {
       dateRangeFilter = { gte: s1Start, lte: yearLimit };
     }
 
-    // 1. Get all actively enrolled students for navigation and selection (left_at is null)
+    const isCompletedYear =
+      classRecord.school_year?.status === 'COMPLETED' ||
+      classRecord.school_year?.status === 'ENDED';
+
+    // 1. Get enrolled students for navigation and selection
+    // For active years, only actively enrolled students (left_at is null).
+    // For completed/ended years, include students who were enrolled in this class.
     const enrollments = await prisma.studentEnrollment.findMany({
       where: {
         class_id: classRecord.class_id,
-        left_at: null,
+        ...(isCompletedYear ? {} : { left_at: null }),
         student: { deleted_at: null },
       },
       orderBy: { student: { student_code: 'asc' } },
@@ -3040,35 +3305,20 @@ export class ClassService {
       };
     });
 
-    if (studentList.length === 0) {
-      return {
-        classInfo: {
-          id: classRecord.class_id.toString(),
-          name: classRecord.name,
-          schoolYear: classRecord.school_year?.name,
-          totalStudents: 0,
-        },
-        semesterInfo,
-        studentList: [],
-        student: null,
-        health: { totalChecks: 0, latest: null, history: [] },
-        attendance: { totalDays: 0, presentCount: 0, excusedCount: 0, unexcusedCount: 0, attendanceRate: null, history: [] },
-        assessments: { totalAssessed: 0, achievedCount: 0, outstandingCount: 0, notAchievedCount: 0, history: [] },
-      };
-    }
-
     // 2. Resolve selected student
     let targetEnr = null;
     if (studentId) {
       const sStr = String(studentId).trim();
       const isNum = /^\d+$/.test(sStr);
-      const isUuidFormat = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(sStr);
+      const isUuidFormat = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(
+        sStr,
+      );
 
       targetEnr = enrollments.find(
         (e) =>
           (isNum && e.student.student_id.toString() === sStr) ||
           (isUuidFormat && e.student.public_id === sStr) ||
-          e.student.student_code?.toUpperCase() === sStr.toUpperCase()
+          e.student.student_code?.toUpperCase() === sStr.toUpperCase(),
       );
       if (!targetEnr) {
         const studentOrConds = [];
@@ -3098,18 +3348,49 @@ export class ClassService {
       }
     }
     if (!targetEnr) {
-      targetEnr = enrollments[0];
+      targetEnr = enrollments[0] || null;
+    }
+
+    if (!targetEnr) {
+      return {
+        classInfo: {
+          id: classRecord.class_id.toString(),
+          name: classRecord.name,
+          ageGroup: classRecord.age_group,
+          schoolYear: classRecord.school_year?.name,
+          totalStudents: 0,
+        },
+        semesterInfo,
+        studentList: [],
+        student: null,
+        health: { totalChecks: 0, latest: null, history: [] },
+        attendance: {
+          totalDays: 0,
+          presentCount: 0,
+          excusedCount: 0,
+          unexcusedCount: 0,
+          attendanceRate: null,
+          history: [],
+        },
+        assessments: {
+          totalAssessed: 0,
+          achievedCount: 0,
+          outstandingCount: 0,
+          notAchievedCount: 0,
+          history: [],
+        },
+        authorizations: { total: 0, approvedCount: 0, pendingCount: 0, history: [] },
+      };
     }
 
     const currentStudent = targetEnr.student;
     const sId = currentStudent.student_id;
 
-    // 3. Health Assessments History
+    // 3. Health Assessments History (Across all school years for continuous growth tracking)
     const healthAssessments = await prisma.healthAssessment.findMany({
       where: {
         student_id: sId,
         deleted_at: null,
-        ...(dateRangeFilter ? { assessment_date: dateRangeFilter } : {}),
       },
       orderBy: { assessment_date: 'desc' },
       include: {
@@ -3128,7 +3409,7 @@ export class ClassService {
       const [y, m, d] = dateStr.split('-');
       const hVal = Number(h.height);
       const wVal = Number(h.weight);
-      const bmiVal = Number(h.bmi) || Number((wVal / ((hVal / 100) ** 2)).toFixed(2));
+      const bmiVal = Number(h.bmi) || Number((wVal / (hVal / 100) ** 2).toFixed(2));
       const whoEvaluation = getClassificationFromZScores({
         heightZ: h.height_for_age_zscore,
         weightZ: h.weight_for_age_zscore,
@@ -3210,10 +3491,16 @@ export class ClassService {
       else presentCount++;
 
       const checkInFormatted = a.check_in_time
-        ? new Date(a.check_in_time).toLocaleTimeString('vi-VN', { hour: '2-digit', minute: '2-digit' })
+        ? new Date(a.check_in_time).toLocaleTimeString('vi-VN', {
+            hour: '2-digit',
+            minute: '2-digit',
+          })
         : null;
       const checkOutFormatted = a.check_out_time
-        ? new Date(a.check_out_time).toLocaleTimeString('vi-VN', { hour: '2-digit', minute: '2-digit' })
+        ? new Date(a.check_out_time).toLocaleTimeString('vi-VN', {
+            hour: '2-digit',
+            minute: '2-digit',
+          })
         : null;
 
       return {
@@ -3236,7 +3523,8 @@ export class ClassService {
     });
 
     const totalAttendanceDays = attendanceList.length;
-    const attendanceRate = totalAttendanceDays > 0 ? Math.round((presentCount / totalAttendanceDays) * 100) : null;
+    const attendanceRate =
+      totalAttendanceDays > 0 ? Math.round((presentCount / totalAttendanceDays) * 100) : null;
 
     // 5. Daily Assessments History
     const dailyAssessments = await prisma.dailyAssessment.findMany({
@@ -3246,6 +3534,12 @@ export class ClassService {
       },
       include: {
         activity: true,
+        sub_theme_activity: {
+          select: {
+            id: true,
+            routine_slot: true,
+          },
+        },
         evaluator: {
           select: {
             username: true,
@@ -3280,23 +3574,36 @@ export class ClassService {
       else if (status === 'NOT_ACHIEVED') notAchievedCount++;
       else achievedCount++;
 
-      const classTeacherNames = (classRecord.teacher_classes || [])
+      const activeTeachers = (classRecord.teacher_classes || []).filter(
+        (tc) => tc.left_at === null,
+      );
+      const effectiveTeachers =
+        activeTeachers.length > 0 ? activeTeachers : classRecord.teacher_classes || [];
+      const classTeacherNames = effectiveTeachers
         .map((tc) => tc.teacher?.full_name)
         .filter(Boolean);
-      const activeTeacherFallback = classTeacherNames.length > 0 ? classTeacherNames.join(', ') : 'Giáo viên chủ nhiệm';
+      const activeTeacherFallback =
+        classTeacherNames.length > 0 ? classTeacherNames.join(', ') : 'Giáo viên chủ nhiệm';
       const rawEvaluatorName = da.evaluator?.teacher?.full_name || da.evaluator?.username;
-      const evaluatorName = (rawEvaluatorName && rawEvaluatorName !== 'Trần Thị Mai' && rawEvaluatorName !== 'Nguyễn Thu Trang')
-        ? rawEvaluatorName
-        : (activeTeacherFallback || rawEvaluatorName || 'Giáo viên chủ nhiệm');
+      const evaluatorName =
+        rawEvaluatorName &&
+        rawEvaluatorName !== 'Trần Thị Mai' &&
+        rawEvaluatorName !== 'Nguyễn Thu Trang'
+          ? rawEvaluatorName
+          : activeTeacherFallback || rawEvaluatorName || 'Giáo viên chủ nhiệm';
+
+      const resolvedRoutineSlot =
+        da.sub_theme_activity?.routine_slot || act?.routine_slot || 'DIRECTED_STUDY';
 
       return {
         id: da.daily_assessment_id.toString(),
+        slotId: da.sub_theme_activity_id ? da.sub_theme_activity_id.toString() : null,
         date: dateStr,
         dateFormatted: `${d}/${m}/${y}`,
         activityId: act?.activity_id ? act.activity_id.toString() : '',
         activityTitle: act?.title || 'Hoạt động giáo dục',
-        routineSlot: act?.routine_slot || 'DIRECTED_STUDY',
-        routineSlotLabel: SLOT_LABELS[act?.routine_slot] || act?.routine_slot || 'Học',
+        routineSlot: resolvedRoutineSlot,
+        routineSlotLabel: SLOT_LABELS[resolvedRoutineSlot] || resolvedRoutineSlot || 'Học',
         objective: act?.objective || '',
         status: da.status,
         notes: da.notes || '',
@@ -3391,7 +3698,8 @@ export class ClassService {
         inSem1,
         inSem2,
         createdAtFormatted: createdFormatted,
-        authorizedBy: pa.authorizer?.teacher?.full_name || pa.authorizer?.username || 'Giáo viên chủ nhiệm',
+        authorizedBy:
+          pa.authorizer?.teacher?.full_name || pa.authorizer?.username || 'Giáo viên chủ nhiệm',
       };
     });
 
@@ -3416,10 +3724,12 @@ export class ClassService {
     });
 
     const hasSem1 = studentSemesterAssessments.some(
-      (sa) => sa.semester === 'SEMESTER_1' && sa.teacher_notes && sa.teacher_notes.trim().length > 0
+      (sa) =>
+        sa.semester === 'SEMESTER_1' && sa.teacher_notes && sa.teacher_notes.trim().length > 0,
     );
     const hasSem2 = studentSemesterAssessments.some(
-      (sa) => sa.semester === 'SEMESTER_2' && sa.teacher_notes && sa.teacher_notes.trim().length > 0
+      (sa) =>
+        sa.semester === 'SEMESTER_2' && sa.teacher_notes && sa.teacher_notes.trim().length > 0,
     );
 
     const studentMonthlyAssessments = await prisma.monthlyAssessment.findMany({
@@ -3432,11 +3742,11 @@ export class ClassService {
     const evaluatedMonthsSet = new Set(
       studentMonthlyAssessments
         .filter((ma) => ma.teacher_notes && ma.teacher_notes.trim().length > 0)
-        .map((ma) => `${ma.month}_${ma.year}`)
+        .map((ma) => `${ma.month}_${ma.year}`),
     );
 
     const missingMonths = requiredMonths.filter(
-      (rm) => !evaluatedMonthsSet.has(`${rm.month}_${rm.year}`)
+      (rm) => !evaluatedMonthsSet.has(`${rm.month}_${rm.year}`),
     );
 
     const graduationEligibility = {
@@ -3446,10 +3756,7 @@ export class ClassService {
       totalRequiredMonths: requiredMonths.length,
       evaluatedMonthsCount: requiredMonths.length - missingMonths.length,
       missingMonths,
-      missingSemesters: [
-        ...(!hasSem1 ? ['Học kỳ 1'] : []),
-        ...(!hasSem2 ? ['Học kỳ 2'] : []),
-      ],
+      missingSemesters: [...(!hasSem1 ? ['Học kỳ 1'] : []), ...(!hasSem2 ? ['Học kỳ 2'] : [])],
     };
 
     return {
@@ -3464,13 +3771,18 @@ export class ClassService {
       graduationEligibility,
       studentList,
       student: {
-        id: currentStudent.public_id || currentStudent.student_code || currentStudent.student_id.toString(),
+        id:
+          currentStudent.public_id ||
+          currentStudent.student_code ||
+          currentStudent.student_id.toString(),
         studentId: currentStudent.student_id.toString(),
         publicId: currentStudent.public_id,
         studentCode: currentStudent.student_code,
         fullName: currentStudent.full_name,
         gender: currentStudent.gender === 'MALE' ? 'Nam' : 'Nữ',
-        dateOfBirth: currentStudent.date_of_birth ? new Date(currentStudent.date_of_birth).toISOString().slice(0, 10) : '',
+        dateOfBirth: currentStudent.date_of_birth
+          ? new Date(currentStudent.date_of_birth).toISOString().slice(0, 10)
+          : '',
         avatarUrl:
           currentStudent.avatar_url ||
           `https://api.dicebear.com/10.x/critters/svg?seed=${encodeURIComponent(currentStudent.student_code || currentStudent.full_name)}&backgroundColor=ff2e63,00c2a8,ffb300,3d5afe,8e24aa,00e676`,
@@ -3518,7 +3830,11 @@ export class ClassService {
   /**
    * Save individual student daily report data (attendance, health, assessments)
    */
-  async saveStudentDailyReport(classId, { date, studentId, attendance, health, assessments }, userId = 1n) {
+  async saveStudentDailyReport(
+    classId,
+    { date, studentId, attendance, health, assessments },
+    userId = 1n,
+  ) {
     const classRecord = await prisma.class.findFirst({
       where: { ...this._parseId(classId), deleted_at: null },
     });
@@ -3576,8 +3892,13 @@ export class ClassService {
           data: {
             status,
             notes: attendance.notes !== undefined ? attendance.notes : existingAtt.notes,
-            check_in_time: attendance.checkInTime ? new Date(`${targetDateStr}T${attendance.checkInTime}:00.000Z`) : existingAtt.check_in_time,
-            pickup_person_name: attendance.pickupPerson !== undefined ? attendance.pickupPerson : existingAtt.pickup_person_name,
+            check_in_time: attendance.checkInTime
+              ? new Date(`${targetDateStr}T${attendance.checkInTime}:00.000Z`)
+              : existingAtt.check_in_time,
+            pickup_person_name:
+              attendance.pickupPerson !== undefined
+                ? attendance.pickupPerson
+                : existingAtt.pickup_person_name,
             updated_at: new Date(),
           },
         });
@@ -3590,7 +3911,9 @@ export class ClassService {
             status,
             notes: attendance.notes || null,
             check_in_by: resolvedStaffId,
-            check_in_time: attendance.checkInTime ? new Date(`${targetDateStr}T${attendance.checkInTime}:00.000Z`) : new Date(),
+            check_in_time: attendance.checkInTime
+              ? new Date(`${targetDateStr}T${attendance.checkInTime}:00.000Z`)
+              : new Date(),
             pickup_person_name: attendance.pickupPerson || null,
           },
         });
@@ -3601,7 +3924,7 @@ export class ClassService {
     if (health) {
       const height = Number(health.height) || 85.0;
       const weight = Number(health.weight) || 12.0;
-      const bmi = Number((weight / ((height / 100) ** 2)).toFixed(2));
+      const bmi = Number((weight / (height / 100) ** 2).toFixed(2));
       const notes = health.notes || 'Bình thường, thể trạng tốt';
 
       const studentMeta = await prisma.student.findUnique({
@@ -3665,34 +3988,98 @@ export class ClassService {
     // 3. Save Assessments
     if (Array.isArray(assessments)) {
       for (const ass of assessments) {
-        if (!ass.activityId) continue;
-        const actId = BigInt(ass.activityId);
+        if (!ass.activityId && !ass.slotId) continue;
+        const actId = ass.activityId ? BigInt(ass.activityId) : null;
+        let subSlotId = ass.slotId && !isNaN(Number(ass.slotId)) ? BigInt(ass.slotId) : null;
+        let slotRecord = null;
+        if (subSlotId) {
+          slotRecord = await prisma.subThemeActivity.findFirst({
+            where: {
+              id: subSlotId,
+              class_id: classRecord.class_id,
+            },
+            select: { id: true, activity_id: true },
+          });
+          if (!slotRecord) continue;
+        } else if (actId) {
+          const matchedSlot = await prisma.subThemeActivity.findFirst({
+            where: {
+              class_id: classRecord.class_id,
+              activity_id: actId,
+              scheduled_date: targetDate,
+            },
+            orderBy: { id: 'asc' },
+            select: { id: true, activity_id: true },
+          });
+          if (matchedSlot) {
+            subSlotId = matchedSlot.id;
+            slotRecord = matchedSlot;
+          }
+        }
         const status = ass.status || 'ACHIEVED';
         const notes = ass.notes || null;
 
-        await prisma.dailyAssessment.upsert({
-          where: {
-            student_id_activity_id_assessment_date: {
+        if (subSlotId) {
+          const resolvedActId = slotRecord?.activity_id || actId;
+          if (!resolvedActId) continue;
+
+          await prisma.dailyAssessment.upsert({
+            where: {
+              student_id_sub_theme_activity_id: {
+                student_id: sId,
+                sub_theme_activity_id: subSlotId,
+              },
+            },
+            update: {
+              activity_id: resolvedActId,
+              assessment_date: targetDate,
+              status,
+              notes,
+              evaluated_by: resolvedStaffId,
+              updated_at: new Date(),
+            },
+            create: {
+              student_id: sId,
+              activity_id: resolvedActId,
+              sub_theme_activity_id: subSlotId,
+              assessment_date: targetDate,
+              status,
+              notes,
+              evaluated_by: resolvedStaffId,
+            },
+          });
+        } else if (actId) {
+          const existing = await prisma.dailyAssessment.findFirst({
+            where: {
               student_id: sId,
               activity_id: actId,
               assessment_date: targetDate,
+              sub_theme_activity_id: null,
             },
-          },
-          update: {
-            status,
-            notes,
-            evaluated_by: resolvedStaffId,
-            updated_at: new Date(),
-          },
-          create: {
-            student_id: sId,
-            activity_id: actId,
-            assessment_date: targetDate,
-            status,
-            notes,
-            evaluated_by: resolvedStaffId,
-          },
-        });
+          });
+          if (existing) {
+            await prisma.dailyAssessment.update({
+              where: { daily_assessment_id: existing.daily_assessment_id },
+              data: {
+                status,
+                notes,
+                evaluated_by: resolvedStaffId,
+                updated_at: new Date(),
+              },
+            });
+          } else {
+            await prisma.dailyAssessment.create({
+              data: {
+                student_id: sId,
+                activity_id: actId,
+                assessment_date: targetDate,
+                status,
+                notes,
+                evaluated_by: resolvedStaffId,
+              },
+            });
+          }
+        }
       }
     }
 
@@ -3717,7 +4104,7 @@ export class ClassService {
           health: record.health,
           assessments: record.assessments,
         },
-        userId
+        userId,
       );
     }
     return {
@@ -3741,8 +4128,8 @@ export class ClassService {
     const studentWhere = /^\d+$/.test(sStr)
       ? { student_id: BigInt(sStr) }
       : /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(sStr)
-      ? { public_id: sStr }
-      : { student_code: sStr };
+        ? { public_id: sStr }
+        : { student_code: sStr };
 
     const student = await prisma.student.findFirst({
       where: { ...studentWhere, deleted_at: null },
@@ -3764,7 +4151,9 @@ export class ClassService {
 
     // Verify graduation eligibility: Must have 2 semester evaluations AND all monthly evaluations
     const schoolYear = classRecord.school_year;
-    const s1Start = schoolYear?.start_date ? new Date(schoolYear.start_date) : new Date('2026-09-07');
+    const s1Start = schoolYear?.start_date
+      ? new Date(schoolYear.start_date)
+      : new Date('2026-09-07');
     const s2End = schoolYear?.end_date ? new Date(schoolYear.end_date) : new Date('2027-05-31');
 
     const requiredMonths = [];
@@ -3787,10 +4176,12 @@ export class ClassService {
     });
 
     const hasSem1 = semesterAssessments.some(
-      (sa) => sa.semester === 'SEMESTER_1' && sa.teacher_notes && sa.teacher_notes.trim().length > 0
+      (sa) =>
+        sa.semester === 'SEMESTER_1' && sa.teacher_notes && sa.teacher_notes.trim().length > 0,
     );
     const hasSem2 = semesterAssessments.some(
-      (sa) => sa.semester === 'SEMESTER_2' && sa.teacher_notes && sa.teacher_notes.trim().length > 0
+      (sa) =>
+        sa.semester === 'SEMESTER_2' && sa.teacher_notes && sa.teacher_notes.trim().length > 0,
     );
 
     const monthlyAssessments = await prisma.monthlyAssessment.findMany({
@@ -3803,11 +4194,11 @@ export class ClassService {
     const evaluatedMonthsSet = new Set(
       monthlyAssessments
         .filter((ma) => ma.teacher_notes && ma.teacher_notes.trim().length > 0)
-        .map((ma) => `${ma.month}_${ma.year}`)
+        .map((ma) => `${ma.month}_${ma.year}`),
     );
 
     const missingMonths = requiredMonths.filter(
-      (rm) => !evaluatedMonthsSet.has(`${rm.month}_${rm.year}`)
+      (rm) => !evaluatedMonthsSet.has(`${rm.month}_${rm.year}`),
     );
 
     const errors = [];
@@ -3828,8 +4219,12 @@ export class ClassService {
 
     const isLopLa =
       classRecord.age_group === 'LA' ||
-      String(classRecord.name || '').toLowerCase().includes('lá') ||
-      String(classRecord.name || '').toLowerCase().includes('la');
+      String(classRecord.name || '')
+        .toLowerCase()
+        .includes('lá') ||
+      String(classRecord.name || '')
+        .toLowerCase()
+        .includes('la');
 
     await prisma.$transaction(async (tx) => {
       // 1. Update student enrollment in this class to COMPLETED
@@ -3838,7 +4233,9 @@ export class ClassService {
         data: {
           status: 'COMPLETED',
           left_at: new Date(),
-          leave_reason: isLopLa ? 'Hoàn thành chương trình lớp Lá (Tốt nghiệp)' : 'Hoàn thành chương trình học',
+          leave_reason: isLopLa
+            ? 'Hoàn thành chương trình lớp Lá (Tốt nghiệp)'
+            : 'Hoàn thành chương trình học',
         },
       });
 
