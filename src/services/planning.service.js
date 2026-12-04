@@ -2,6 +2,7 @@ import prisma from '../config/prisma.js';
 import { BadRequest, NotFound, Forbidden } from '../utils/http-error.js';
 import logger from '../utils/logger.js';
 import { cleanGoalTitle } from '../utils/goal-sanitizer.js';
+import { resolveClass as resolveClassHelper } from '../utils/class-resolver.helper.js';
 import { notificationService } from './notification.service.js';
 
 const DAY_MAP_TO_ENUM = {
@@ -42,9 +43,48 @@ const SLOT_TIMES = {
   RETURN_CHILD: { start: '15:30', end: '16:30' },
 };
 
-function resolveAcademicWeekDates(weekId) {
+/**
+ * Derive deduplicated (theme_id, goal_id) allocations from classThemeContent rows.
+ */
+function deriveGoalAllocationsFromContents(contentAllocations, goalFilter = null) {
+  const seen = new Set();
+  const result = [];
+  for (const alloc of contentAllocations) {
+    const goal = alloc.content?.goal;
+    const goalId = alloc.content?.goal_id ?? goal?.goal_id;
+    if (!goalId) continue;
+    if (goalFilter && goal && !goalFilter(goal)) continue;
+    const key = `${alloc.theme_id}:${goalId}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    result.push({
+      class_id: alloc.class_id,
+      theme_id: alloc.theme_id,
+      goal_id: goalId,
+      theme: alloc.theme,
+      goal,
+    });
+  }
+  return result;
+}
+
+function resolveAcademicWeekDates(weekId, schoolYear = null) {
   if (!weekId) return null;
-  const startMonday = new Date(Date.UTC(2026, 8, 7)); // 07 Sep 2026 (Month 8 in 0-indexed JS Date: Monday 07/09/2026)
+  let startYear = 2026;
+  if (schoolYear?.start_date) {
+    startYear = new Date(schoolYear.start_date).getUTCFullYear();
+  } else if (schoolYear?.name) {
+    const m = String(schoolYear.name).match(/(\d{4})/);
+    if (m) startYear = parseInt(m[1], 10);
+  }
+  const sep5 = new Date(Date.UTC(startYear, 8, 5));
+  let startMonday;
+  if (sep5.getUTCDay() === 1) {
+    startMonday = sep5;
+  } else {
+    const daysUntilMonday = (8 - sep5.getUTCDay()) % 7 || 7;
+    startMonday = new Date(Date.UTC(startYear, 8, 5 + daysUntilMonday));
+  }
   for (let i = 1; i <= 39; i++) {
     let id = `w-${i}`;
     if (i === 1) id = 'w-sep-1';
@@ -103,38 +143,7 @@ class PlanningService {
    * Helper to resolve target class
    */
   async resolveClass(classId) {
-    if (classId) {
-      const str = String(classId).trim();
-      const isClassUuid = isUuid(str);
-      const isNum = /^\d+$/.test(str);
-      if (!isClassUuid && !isNum) {
-        throw new NotFound('Lớp học không tồn tại hoặc mã định danh không hợp lệ');
-      }
-      const targetClass = await prisma.class.findFirst({
-        where: {
-          OR: [
-            ...(isClassUuid ? [{ public_id: str }] : []),
-            ...(isNum ? [{ class_id: BigInt(str) }] : []),
-          ],
-          deleted_at: null,
-        },
-        include: { school_year: true },
-      });
-      if (!targetClass) {
-        throw new NotFound('Lớp học không tồn tại');
-      }
-      return targetClass;
-    }
-
-    const defaultClass = await prisma.class.findFirst({
-      where: { deleted_at: null },
-      include: { school_year: true },
-      orderBy: { class_id: 'asc' },
-    });
-    if (!defaultClass) {
-      throw new NotFound('Không tìm thấy lớp học nào');
-    }
-    return defaultClass;
+    return resolveClassHelper(classId);
   }
 
   /**
@@ -180,7 +189,10 @@ class PlanningService {
       });
       if (accByUsername) return accByUsername.account_id;
     } catch (err) {
-      logger.warn('[planningService.resolveStaffAccountId] Failed to resolve staff account ID:', err.message);
+      logger.warn(
+        '[planningService.resolveStaffAccountId] Failed to resolve staff account ID:',
+        err.message,
+      );
     }
     return null;
   }
@@ -258,7 +270,9 @@ class PlanningService {
           };
         });
 
-        selectedTheme = (themeCode && themes.find((t) => t.code === themeCode || t.id === themeCode)) || themes[0];
+        selectedTheme =
+          (themeCode && themes.find((t) => t.code === themeCode || t.id === themeCode)) ||
+          themes[0];
         subThemes = selectedTheme?.subThemes || [];
       }
     } catch (err) {
@@ -301,7 +315,9 @@ class PlanningService {
         dayOfWeek: slot.day_of_week,
         routineSlot: slot.routine_slot,
         date: slot.scheduled_date ? slot.scheduled_date.toISOString().slice(0, 10) : '',
-        themeId: slot.sub_theme?.theme?.public_id || (slot.sub_theme?.theme?.theme_id ? slot.sub_theme.theme.theme_id.toString() : null),
+        themeId:
+          slot.sub_theme?.theme?.public_id ||
+          (slot.sub_theme?.theme?.theme_id ? slot.sub_theme.theme.theme_id.toString() : null),
         theme_id: slot.sub_theme?.theme?.theme_id ? slot.sub_theme.theme.theme_id.toString() : null,
         themeName: slot.sub_theme?.theme?.name || null,
         subThemeName: slot.sub_theme?.name || null,
@@ -332,7 +348,12 @@ class PlanningService {
             where: { deleted_at: null },
             include: {
               activities: {
-                where: { deleted_at: null },
+                where: {
+                  deleted_at: null,
+                  ...(targetClass
+                    ? { OR: [{ class_id: targetClass.class_id }, { class_id: null }] }
+                    : {}),
+                },
                 orderBy: { activity_id: 'asc' },
                 include: {
                   theme: {
@@ -371,7 +392,7 @@ class PlanningService {
           select: { teacher: { select: { account_id: true } } },
         });
         const allowedAccountIds = new Set(
-          classTeachers.map((tc) => tc.teacher.account_id?.toString()).filter(Boolean)
+          classTeachers.map((tc) => tc.teacher.account_id?.toString()).filter(Boolean),
         );
 
         const classScheduledActs = await prisma.subThemeActivity.findMany({
@@ -380,20 +401,20 @@ class PlanningService {
         });
         const scheduledActIds = new Set(classScheduledActs.map((s) => s.activity_id.toString()));
 
-        const classAllocations = await prisma.classThemeGoal.findMany({
-          where: { class_id: targetClass.class_id },
-          include: { theme: true },
-        });
-
         let classContentAllocations = [];
         try {
           classContentAllocations = await prisma.classThemeContent.findMany({
             where: { class_id: targetClass.class_id },
-            include: { theme: true },
+            include: {
+              theme: true,
+              content: { select: { goal_id: true } },
+            },
           });
         } catch (err) {
           logger.warn('classThemeContent lookup warning in getThemeActivities:', err.message);
         }
+
+        const classAllocations = deriveGoalAllocationsFromContents(classContentAllocations);
 
         goalsWithActivities = dbGoals.map((g) => {
           const goalAllocs = classAllocations.filter((a) => a.goal_id === g.goal_id);
@@ -401,13 +422,15 @@ class PlanningService {
           const contentsWithActs = g.contents.map((cnt) => {
             // Map allocated themes for this specific NDGD
             const cntAllocs = classContentAllocations.filter(
-              (a) => a.content_id.toString() === cnt.content_id.toString()
+              (a) => a.content_id.toString() === cnt.content_id.toString(),
             );
 
             let allocatedThemesForContent = [];
             if (cntAllocs.length > 0) {
               allocatedThemesForContent = cntAllocs.map((a) => {
-                const matchedTh = themes.find((th) => th._theme_id?.toString() === a.theme.theme_id.toString());
+                const matchedTh = themes.find(
+                  (th) => th._theme_id?.toString() === a.theme.theme_id.toString(),
+                );
                 const pad = (n) => String(n).padStart(2, '0');
                 const sDate = `${pad(a.theme.start_date.getDate())}/${pad(a.theme.start_date.getMonth() + 1)}`;
                 const eDate = `${pad(a.theme.end_date.getDate())}/${pad(a.theme.end_date.getMonth() + 1)}`;
@@ -426,7 +449,9 @@ class PlanningService {
             } else if (classContentAllocations.length === 0 && goalAllocs.length > 0) {
               // Fallback to legacy goal-level allocation ONLY if no content-level allocations exist anywhere
               allocatedThemesForContent = goalAllocs.map((a) => {
-                const matchedTh = themes.find((th) => th._theme_id?.toString() === a.theme.theme_id.toString());
+                const matchedTh = themes.find(
+                  (th) => th._theme_id?.toString() === a.theme.theme_id.toString(),
+                );
                 const pad = (n) => String(n).padStart(2, '0');
                 const sDate = `${pad(a.theme.start_date.getDate())}/${pad(a.theme.start_date.getMonth() + 1)}`;
                 const eDate = `${pad(a.theme.end_date.getDate())}/${pad(a.theme.end_date.getMonth() + 1)}`;
@@ -445,6 +470,9 @@ class PlanningService {
             }
 
             const classActivities = cnt.activities.filter((act) => {
+              if (act.class_id) {
+                return targetClass ? act.class_id === targetClass.class_id : true;
+              }
               if (allowedAccountIds.size === 0) return true;
               if (scheduledActIds.has(act.activity_id.toString())) return true;
               if (act.created_by && allowedAccountIds.has(act.created_by.toString())) return true;
@@ -457,7 +485,10 @@ class PlanningService {
             });
             const activities = activitiesToMap.map((act) => {
               const actId = act.public_id || act.activity_id.toString();
-              const scheduledSlots = scheduledMap.get(act.public_id) || scheduledMap.get(act.activity_id.toString()) || [];
+              const scheduledSlots =
+                scheduledMap.get(act.public_id) ||
+                scheduledMap.get(act.activity_id.toString()) ||
+                [];
               const creatorName = act.creator?.teacher?.full_name || act.creator?.username || null;
               const updaterName = act.updater?.teacher?.full_name || act.updater?.username || null;
 
@@ -523,7 +554,9 @@ class PlanningService {
               const thId = a.theme.public_id || a.theme.theme_id.toString();
               if (!seenThemeIds.has(thId)) {
                 seenThemeIds.add(thId);
-                const matchedTh = themes.find((th) => th._theme_id?.toString() === a.theme.theme_id.toString());
+                const matchedTh = themes.find(
+                  (th) => th._theme_id?.toString() === a.theme.theme_id.toString(),
+                );
                 const pad = (n) => String(n).padStart(2, '0');
                 const sDate = `${pad(a.theme.start_date.getDate())}/${pad(a.theme.start_date.getMonth() + 1)}`;
                 const eDate = `${pad(a.theme.end_date.getDate())}/${pad(a.theme.end_date.getMonth() + 1)}`;
@@ -599,10 +632,13 @@ class PlanningService {
     }
 
     const staffAccountId = await this.resolveStaffAccountId(accountId);
+    const targetClass = classId ? await this.resolveClass(classId) : null;
 
     let targetContentId = null;
     if (activity.contentId) {
-      const isNum = typeof activity.contentId === 'number' || (typeof activity.contentId === 'string' && /^\d+$/.test(String(activity.contentId).trim()));
+      const isNum =
+        typeof activity.contentId === 'number' ||
+        (typeof activity.contentId === 'string' && /^\d+$/.test(String(activity.contentId).trim()));
       if (isNum) {
         targetContentId = BigInt(activity.contentId);
       } else {
@@ -675,6 +711,14 @@ class PlanningService {
     };
 
     if (existingActivity) {
+      if (
+        existingActivity.class_id &&
+        targetClass &&
+        existingActivity.class_id !== targetClass.class_id
+      ) {
+        throw new Forbidden('Bạn không có quyền chỉnh sửa hoạt động giáo dục của lớp khác.');
+      }
+
       // Kiểm tra xem hoạt động giáo dục này đã được gán vào Thời khóa biểu (kế hoạch tuần) hay chưa
       const scheduledCount = await prisma.subThemeActivity.count({
         where: { activity_id: existingActivity.activity_id },
@@ -686,7 +730,10 @@ class PlanningService {
       const targetRoutineSlot = isActivityScheduled
         ? existingActivity.routine_slot
         : normalizeSlot(
-            activity.routineSlot || activity.routine_slot || existingActivity.routine_slot || 'DIRECTED_STUDY'
+            activity.routineSlot ||
+              activity.routine_slot ||
+              existingActivity.routine_slot ||
+              'DIRECTED_STUDY',
           );
 
       const updated = await prisma.educationalActivity.update({
@@ -698,7 +745,12 @@ class PlanningService {
           objective: activity.objective || activity.purpose || '',
           preparation: activity.preparation || '',
           procedure: activity.procedure || activity.steps || '',
-          evaluation_criteria: activity.evaluationCriteria || activity.evaluation_criteria || activity.evaluation || activity.assessmentCriteria || '',
+          evaluation_criteria:
+            activity.evaluationCriteria ||
+            activity.evaluation_criteria ||
+            activity.evaluation ||
+            activity.assessmentCriteria ||
+            '',
           ...(targetThemeId !== null && !isActivityScheduled ? { theme_id: targetThemeId } : {}),
           ...(staffAccountId ? { updated_by: staffAccountId } : {}),
           updated_at: new Date(),
@@ -720,8 +772,10 @@ class PlanningService {
         ...activity,
         id: updated.public_id || updated.activity_id.toString(),
         contentId: activity.contentId,
-        themeId: updated.theme?.public_id || (updated.theme_id ? updated.theme_id.toString() : null),
-        theme_id: updated.theme?.public_id || (updated.theme_id ? updated.theme_id.toString() : null),
+        themeId:
+          updated.theme?.public_id || (updated.theme_id ? updated.theme_id.toString() : null),
+        theme_id:
+          updated.theme?.public_id || (updated.theme_id ? updated.theme_id.toString() : null),
         themeName: updated.theme?.name || activity.themeName || null,
         routineSlot: updated.routine_slot,
         routine_slot: updated.routine_slot,
@@ -736,7 +790,9 @@ class PlanningService {
       };
     }
 
-    const targetRoutineSlot = normalizeSlot(activity.routineSlot || activity.routine_slot || 'DIRECTED_STUDY');
+    const targetRoutineSlot = normalizeSlot(
+      activity.routineSlot || activity.routine_slot || 'DIRECTED_STUDY',
+    );
     const created = await prisma.educationalActivity.create({
       data: {
         content_id: targetContentId,
@@ -745,8 +801,14 @@ class PlanningService {
         objective: activity.objective || activity.purpose || '',
         preparation: activity.preparation || '',
         procedure: activity.procedure || activity.steps || '',
-        evaluation_criteria: activity.evaluationCriteria || activity.evaluation_criteria || activity.evaluation || activity.assessmentCriteria || '',
+        evaluation_criteria:
+          activity.evaluationCriteria ||
+          activity.evaluation_criteria ||
+          activity.evaluation ||
+          activity.assessmentCriteria ||
+          '',
         ...(targetThemeId ? { theme_id: targetThemeId } : {}),
+        ...(targetClass ? { class_id: targetClass.class_id } : {}),
         ...(staffAccountId ? { created_by: staffAccountId } : {}),
       },
       include: {
@@ -773,7 +835,11 @@ class PlanningService {
       preparation: created.preparation || '',
       procedure: created.procedure || '',
       evaluationCriteria: created.evaluation_criteria || '',
-      creatorName: created.creator?.teacher?.full_name || created.creator?.username || activity.creatorName || null,
+      creatorName:
+        created.creator?.teacher?.full_name ||
+        created.creator?.username ||
+        activity.creatorName ||
+        null,
       updaterName: null,
       createdAt: created.created_at.toISOString(),
     };
@@ -794,14 +860,20 @@ class PlanningService {
     if (isNum) orConditions.push({ activity_id: BigInt(strId) });
     if (isUuidFormat) orConditions.push({ public_id: strId });
 
-    const existing = orConditions.length > 0
-      ? await prisma.educationalActivity.findFirst({
-          where: { OR: orConditions, deleted_at: null },
-        })
-      : null;
+    const existing =
+      orConditions.length > 0
+        ? await prisma.educationalActivity.findFirst({
+            where: { OR: orConditions, deleted_at: null },
+          })
+        : null;
 
     if (!existing) {
       throw new NotFound('Không tìm thấy hoạt động giáo dục.');
+    }
+
+    const targetClass = classId ? await this.resolveClass(classId) : null;
+    if (existing.class_id && targetClass && existing.class_id !== targetClass.class_id) {
+      throw new Forbidden('Bạn không có quyền xóa hoạt động giáo dục của lớp khác.');
     }
 
     if (existing.theme_id) {
@@ -813,7 +885,9 @@ class PlanningService {
       where: { activity_id: existing.activity_id },
     });
     if (scheduledCount > 0) {
-      throw new Forbidden('Hoạt động giáo dục này đã được sử dụng trong Kế hoạch tuần nên không thể xóa.');
+      throw new Forbidden(
+        'Hoạt động giáo dục này đã được sử dụng trong Kế hoạch tuần nên không thể xóa.',
+      );
     }
 
     // Soft delete: update deleted_at
@@ -840,7 +914,7 @@ class PlanningService {
     let effectiveEndDate = endDate || null;
 
     if ((!effectiveStartDate || !effectiveEndDate) && weekId) {
-      const resolved = resolveAcademicWeekDates(weekId);
+      const resolved = resolveAcademicWeekDates(weekId, targetClass?.school_year);
       if (resolved) {
         effectiveStartDate = resolved.startDate;
         effectiveEndDate = resolved.endDate;
@@ -901,7 +975,9 @@ class PlanningService {
 
         if (subThemeId) {
           for (const th of themes) {
-            const foundSt = th.subThemes.find((s) => s.id === subThemeId || s.id === String(subThemeId));
+            const foundSt = th.subThemes.find(
+              (s) => s.id === subThemeId || s.id === String(subThemeId),
+            );
             if (foundSt) {
               selectedTheme = th;
               subThemes = th.subThemes;
@@ -910,7 +986,8 @@ class PlanningService {
             }
           }
         } else if (themeCode) {
-          selectedTheme = themes.find((t) => t.code === themeCode || t.id === themeCode) || themes[0];
+          selectedTheme =
+            themes.find((t) => t.code === themeCode || t.id === themeCode) || themes[0];
           subThemes = selectedTheme?.subThemes || [];
           selectedSubTheme = subThemes[0] || null;
         } else if (effectiveStartDate && effectiveEndDate) {
@@ -961,11 +1038,12 @@ class PlanningService {
       if (isNum) orConditions.push({ sub_theme_id: BigInt(strSub) });
       if (isUuidFormat) orConditions.push({ public_id: strSub });
 
-      const st = orConditions.length > 0
-        ? await prisma.subTheme.findFirst({
-            where: { OR: orConditions },
-          })
-        : null;
+      const st =
+        orConditions.length > 0
+          ? await prisma.subTheme.findFirst({
+              where: { OR: orConditions },
+            })
+          : null;
       if (st) slotWhere.sub_theme_id = st.sub_theme_id;
     } else if (selectedTheme?.subThemes?.length) {
       slotWhere.sub_theme_id = {
@@ -1011,10 +1089,7 @@ class PlanningService {
         },
         sub_theme: true,
       },
-      orderBy: [
-        { scheduled_date: 'asc' },
-        { order_index: 'asc' },
-      ],
+      orderBy: [{ scheduled_date: 'asc' }, { order_index: 'asc' }],
     });
 
     const scheduledMap = new Map();
@@ -1038,9 +1113,11 @@ class PlanningService {
       allClassScheduledActs.forEach((sa) => {
         const sDate = sa.scheduled_date ? sa.scheduled_date.toISOString().slice(0, 10) : '';
         const dateFormatted = sDate ? `${sDate.slice(8, 10)}/${sDate.slice(5, 7)}` : '';
-        const thId = sa.sub_theme?.theme_id?.toString() || sa.sub_theme?.theme?.theme_id?.toString();
-        const matchedTh = (themes || []).find((t) => (t._theme_id || t.id)?.toString() === thId) ||
-                          (themes || []).find((t) => sDate && sDate >= t.startDate && sDate <= t.endDate);
+        const thId =
+          sa.sub_theme?.theme_id?.toString() || sa.sub_theme?.theme?.theme_id?.toString();
+        const matchedTh =
+          (themes || []).find((t) => (t._theme_id || t.id)?.toString() === thId) ||
+          (themes || []).find((t) => sDate && sDate >= t.startDate && sDate <= t.endDate);
 
         const slotInfo = {
           slotId: sa.id.toString(),
@@ -1088,7 +1165,8 @@ class PlanningService {
       const slotObj = {
         id: rec.id.toString(),
         subThemeId: rec.sub_theme?.public_id || rec.sub_theme_id.toString(),
-        weekId: weekId || rec.sub_theme?.public_id || rec.sub_theme?.sub_theme_id?.toString() || 'w-1',
+        weekId:
+          weekId || rec.sub_theme?.public_id || rec.sub_theme?.sub_theme_id?.toString() || 'w-1',
         activityId: actId,
         day: dayKey,
         routineSlot: rec.routine_slot,
@@ -1118,22 +1196,24 @@ class PlanningService {
         activityUpdaterName: actUpdaterName,
         creatorName: slotCreatorName,
         updaterName: slotUpdaterName,
-        criteria: act ? {
-          domain: goal?.domain || '',
-          domainLabel: DOMAIN_LABELS[goal?.domain] || goal?.domain || '',
-          goal: goal?.goal_code ? `${goal.goal_code} - ${goal.title || ''}` : '',
-          goalCode: goal?.goal_code || '',
-          goalTitle: goal?.title || '',
-          indicator: goal?.indicator_code || '',
-          indicatorCode: goal?.indicator_code || '',
-          content: content?.title || '',
-          objective: act.objective || '',
-          planObjective: act.objective || '',
-          preparation: act.preparation || '',
-          procedure: act.procedure || '',
-          expectedAssessment: act.evaluation_criteria || '',
-          evaluationCriteria: act.evaluation_criteria || '',
-        } : null,
+        criteria: act
+          ? {
+              domain: goal?.domain || '',
+              domainLabel: DOMAIN_LABELS[goal?.domain] || goal?.domain || '',
+              goal: goal?.goal_code ? `${goal.goal_code} - ${goal.title || ''}` : '',
+              goalCode: goal?.goal_code || '',
+              goalTitle: goal?.title || '',
+              indicator: goal?.indicator_code || '',
+              indicatorCode: goal?.indicator_code || '',
+              content: content?.title || '',
+              objective: act.objective || '',
+              planObjective: act.objective || '',
+              preparation: act.preparation || '',
+              procedure: act.procedure || '',
+              expectedAssessment: act.evaluation_criteria || '',
+              evaluationCriteria: act.evaluation_criteria || '',
+            }
+          : null,
       };
 
       return slotObj;
@@ -1157,7 +1237,12 @@ class PlanningService {
             where: { deleted_at: null },
             include: {
               activities: {
-                where: { deleted_at: null },
+                where: {
+                  deleted_at: null,
+                  ...(targetClass
+                    ? { OR: [{ class_id: targetClass.class_id }, { class_id: null }] }
+                    : {}),
+                },
                 orderBy: { activity_id: 'asc' },
                 include: {
                   theme: {
@@ -1194,7 +1279,7 @@ class PlanningService {
           select: { teacher: { select: { account_id: true } } },
         });
         const allowedAccountIds = new Set(
-          classTeachers.map((tc) => tc.teacher.account_id?.toString()).filter(Boolean)
+          classTeachers.map((tc) => tc.teacher.account_id?.toString()).filter(Boolean),
         );
 
         const classScheduledActs = await prisma.subThemeActivity.findMany({
@@ -1203,37 +1288,39 @@ class PlanningService {
         });
         const scheduledActIds = new Set(classScheduledActs.map((s) => s.activity_id.toString()));
 
-        classAllocations = await prisma.classThemeGoal.findMany({
-          where: {
-            class_id: targetClass.class_id,
-            goal: {
-              deleted_at: null,
-              school_year_id: schoolYearId,
-              age_group: ageGroup,
-            },
-          },
-          include: {
-            goal: true,
-            theme: true,
-          },
-        });
-
         try {
           classContentAllocations = await prisma.classThemeContent.findMany({
             where: { class_id: targetClass.class_id },
-            include: { theme: true, content: true },
+            include: {
+              theme: true,
+              content: { include: { goal: true } },
+            },
           });
         } catch (err) {
           logger.warn('classThemeContent lookup warning in getWeeklyTimetable:', err.message);
         }
 
+        classAllocations = deriveGoalAllocationsFromContents(
+          classContentAllocations,
+          (goal) =>
+            !goal.deleted_at &&
+            goal.school_year_id === schoolYearId &&
+            goal.age_group === ageGroup,
+        );
+
         goalsWithActivities = dbGoals.map((g) => {
           const goalAllocs = classAllocations.filter((a) => a.goal_id === g.goal_id);
           const goalAllocatedThemes = goalAllocs.map((a) => {
-            const matchedTh = themes.find((th) => th._theme_id?.toString() === a.theme?.theme_id?.toString());
+            const matchedTh = themes.find(
+              (th) => th._theme_id?.toString() === a.theme?.theme_id?.toString(),
+            );
             const pad = (n) => String(n).padStart(2, '0');
-            const sDate = a.theme?.start_date ? `${pad(a.theme.start_date.getDate())}/${pad(a.theme.start_date.getMonth() + 1)}` : '';
-            const eDate = a.theme?.end_date ? `${pad(a.theme.end_date.getDate())}/${pad(a.theme.end_date.getMonth() + 1)}` : '';
+            const sDate = a.theme?.start_date
+              ? `${pad(a.theme.start_date.getDate())}/${pad(a.theme.start_date.getMonth() + 1)}`
+              : '';
+            const eDate = a.theme?.end_date
+              ? `${pad(a.theme.end_date.getDate())}/${pad(a.theme.end_date.getMonth() + 1)}`
+              : '';
             return {
               id: a.theme?.public_id || a.theme?.theme_id?.toString() || '',
               themeId: a.theme?.public_id || a.theme?.theme_id?.toString() || '',
@@ -1249,16 +1336,22 @@ class PlanningService {
 
           const contentsWithActs = g.contents.map((cnt) => {
             const cntAllocs = classContentAllocations.filter(
-              (a) => a.content_id.toString() === cnt.content_id.toString()
+              (a) => a.content_id.toString() === cnt.content_id.toString(),
             );
 
             let allocatedThemesForContent = [];
             if (cntAllocs.length > 0) {
               allocatedThemesForContent = cntAllocs.map((a) => {
-                const matchedTh = themes.find((th) => th._theme_id?.toString() === a.theme?.theme_id?.toString());
+                const matchedTh = themes.find(
+                  (th) => th._theme_id?.toString() === a.theme?.theme_id?.toString(),
+                );
                 const pad = (n) => String(n).padStart(2, '0');
-                const sDate = a.theme?.start_date ? `${pad(a.theme.start_date.getDate())}/${pad(a.theme.start_date.getMonth() + 1)}` : '';
-                const eDate = a.theme?.end_date ? `${pad(a.theme.end_date.getDate())}/${pad(a.theme.end_date.getMonth() + 1)}` : '';
+                const sDate = a.theme?.start_date
+                  ? `${pad(a.theme.start_date.getDate())}/${pad(a.theme.start_date.getMonth() + 1)}`
+                  : '';
+                const eDate = a.theme?.end_date
+                  ? `${pad(a.theme.end_date.getDate())}/${pad(a.theme.end_date.getMonth() + 1)}`
+                  : '';
                 return {
                   id: a.theme?.public_id || a.theme?.theme_id?.toString() || '',
                   themeId: a.theme?.public_id || a.theme?.theme_id?.toString() || '',
@@ -1266,7 +1359,9 @@ class PlanningService {
                   code: matchedTh?.code || '',
                   name: a.theme?.name || '',
                   themeName: a.theme?.name || '',
-                  startDate: a.theme?.start_date ? a.theme.start_date.toISOString().slice(0, 10) : '',
+                  startDate: a.theme?.start_date
+                    ? a.theme.start_date.toISOString().slice(0, 10)
+                    : '',
                   endDate: a.theme?.end_date ? a.theme.end_date.toISOString().slice(0, 10) : '',
                   dateRange: sDate && eDate ? `${sDate} – ${eDate}` : '',
                 };
@@ -1276,6 +1371,9 @@ class PlanningService {
             }
 
             const classActivities = cnt.activities.filter((act) => {
+              if (act.class_id) {
+                return targetClass ? act.class_id === targetClass.class_id : true;
+              }
               if (allowedAccountIds.size === 0) return true;
               if (scheduledActIds.has(act.activity_id.toString())) return true;
               if (act.created_by && allowedAccountIds.has(act.created_by.toString())) return true;
@@ -1288,7 +1386,10 @@ class PlanningService {
             });
             const activities = activitiesToMap.map((act) => {
               const actId = act.public_id || act.activity_id.toString();
-              const slots = scheduledMap.get(act.public_id) || scheduledMap.get(act.activity_id.toString()) || [];
+              const slots =
+                scheduledMap.get(act.public_id) ||
+                scheduledMap.get(act.activity_id.toString()) ||
+                [];
               const actPayload = {
                 id: actId,
                 contentId: cnt.public_id || cnt.content_id.toString(),
@@ -1360,8 +1461,9 @@ class PlanningService {
       });
 
       holidays = dbHolidays.map((h) => {
-        const isExplicitEvent = (h.description || '').includes('[SỰ KIỆN]') || (h.description || '').includes('[EVENT]');
-        const itemType = isExplicitEvent ? 'EVENT' : (h.is_teaching_allowed ? 'EVENT' : 'HOLIDAY');
+        const isExplicitEvent =
+          (h.description || '').includes('[SỰ KIỆN]') || (h.description || '').includes('[EVENT]');
+        const itemType = isExplicitEvent ? 'EVENT' : h.is_teaching_allowed ? 'EVENT' : 'HOLIDAY';
         return {
           id: h.public_id,
           name: h.name,
@@ -1382,28 +1484,31 @@ class PlanningService {
     // Fetch theme allocations for this class to filter activities by active theme
     let themeAllocations = [];
     try {
-      if (classAllocations.length === 0) {
-        classAllocations = await prisma.classThemeGoal.findMany({
-          where: {
-            class_id: targetClass.class_id,
-            goal: {
-              deleted_at: null,
-              school_year_id: schoolYearId,
-              age_group: ageGroup,
-            },
-          },
+      if (classContentAllocations.length === 0) {
+        classContentAllocations = await prisma.classThemeContent.findMany({
+          where: { class_id: targetClass.class_id },
           include: {
-            goal: true,
             theme: true,
+            content: { include: { goal: true } },
           },
         });
       }
+      if (classAllocations.length === 0) {
+        classAllocations = deriveGoalAllocationsFromContents(
+          classContentAllocations,
+          (goal) =>
+            !goal.deleted_at &&
+            goal.school_year_id === schoolYearId &&
+            goal.age_group === ageGroup,
+        );
+      }
 
       themeAllocations = (themes || []).map((th) => {
-        const sStr = th.startDate || (th.start_date ? th.start_date.toISOString().slice(0, 10) : '');
+        const sStr =
+          th.startDate || (th.start_date ? th.start_date.toISOString().slice(0, 10) : '');
         const eStr = th.endDate || (th.end_date ? th.end_date.toISOString().slice(0, 10) : '');
         const allocs = classAllocations.filter(
-          (a) => a.theme_id.toString() === (th._theme_id || th.id)?.toString()
+          (a) => a.theme_id.toString() === (th._theme_id || th.id)?.toString(),
         );
         const goalIds = [];
         const goalCodes = [];
@@ -1416,7 +1521,7 @@ class PlanningService {
         });
 
         const cntAllocsForTh = classContentAllocations.filter(
-          (a) => a.theme_id.toString() === (th._theme_id || th.id)?.toString()
+          (a) => a.theme_id.toString() === (th._theme_id || th.id)?.toString(),
         );
         const contentIds = [];
         cntAllocsForTh.forEach((a) => {
@@ -1455,7 +1560,10 @@ class PlanningService {
         });
         if (themePlan) {
           planStatus = themePlan.status;
-          isReadOnly = themePlan.status === 'USED' || themePlan.status === 'SUBMITTED' || themePlan.status === 'PENDING_APPROVAL';
+          isReadOnly =
+            themePlan.status === 'APPROVED' ||
+            themePlan.status === 'SUBMITTED' ||
+            themePlan.status === 'PENDING_APPROVAL';
           reviewNote = themePlan.review_note;
           rejectionReason = themePlan.rejection_reason;
         }
@@ -1491,7 +1599,19 @@ class PlanningService {
   /**
    * Tab 2: Assign an activity into a specific day and routine slot in PostgreSQL (sub_theme_activities)
    */
-  async assignActivityToSlot({ classId, activityId, day, routineSlot, date, slotId, isAdd = false, weekId, subThemeId, orderIndex, accountId }) {
+  async assignActivityToSlot({
+    classId,
+    activityId,
+    day,
+    routineSlot,
+    date,
+    slotId,
+    isAdd = false,
+    weekId,
+    subThemeId,
+    orderIndex,
+    accountId,
+  }) {
     const targetClass = await this.resolveClass(classId);
     if (!activityId) {
       throw new BadRequest('Hoạt động giáo dục không hợp lệ.');
@@ -1523,6 +1643,10 @@ class PlanningService {
       throw new NotFound('Không tìm thấy hoạt động giáo dục.');
     }
 
+    if (activity.class_id && activity.class_id !== targetClass.class_id) {
+      throw new BadRequest('Hoạt động giáo dục này thuộc về lớp khác, không thể gán vào lịch của lớp này.');
+    }
+
     const realActivityId = activity.activity_id;
     const dayOfWeek = DAY_MAP_TO_ENUM[day] || 'MONDAY';
     const slotRoutineSlot = routineSlot || activity.routine_slot;
@@ -1538,7 +1662,9 @@ class PlanningService {
         scheduledDate = new Date(Date.UTC(yearNum, monthNum - 1, dayNum));
       } else if (date.includes('-')) {
         const parts = date.split('T')[0].split('-');
-        scheduledDate = new Date(Date.UTC(parseInt(parts[0], 10), parseInt(parts[1], 10) - 1, parseInt(parts[2], 10)));
+        scheduledDate = new Date(
+          Date.UTC(parseInt(parts[0], 10), parseInt(parts[1], 10) - 1, parseInt(parts[2], 10)),
+        );
       }
     }
 
@@ -1552,13 +1678,19 @@ class PlanningService {
           school_year_id: targetClass.school_year_id,
           deleted_at: null,
           OR: [
-            { is_teaching_allowed: true, start_date: { lte: scheduledDate }, end_date: { gte: scheduledDate } },
+            {
+              is_teaching_allowed: true,
+              start_date: { lte: scheduledDate },
+              end_date: { gte: scheduledDate },
+            },
             { makeup_date: scheduledDate },
           ],
         },
       });
       if (!makeupDay) {
-        throw new BadRequest('Không thể xếp hoạt động vào ngày Thứ Bảy do không có lịch học bù được cấu hình.');
+        throw new BadRequest(
+          'Không thể xếp hoạt động vào ngày Thứ Bảy do không có lịch học bù được cấu hình.',
+        );
       }
     }
 
@@ -1584,12 +1716,13 @@ class PlanningService {
       });
 
       if (lockedHoliday) {
-        const affectsGrade = !lockedHoliday.target_grades?.length ||
+        const affectsGrade =
+          !lockedHoliday.target_grades?.length ||
           lockedHoliday.target_grades.includes(targetClass.age_group);
         if (affectsGrade) {
           const dateDisplay = date || scheduledDate.toISOString().slice(0, 10);
           throw new BadRequest(
-            `Không thể xếp kế hoạch tuần vào ngày ${dateDisplay} vì đã bị khóa dạy bởi sự kiện/ngày nghỉ "${lockedHoliday.name}".`
+            `Không thể xếp kế hoạch tuần vào ngày ${dateDisplay} vì đã bị khóa dạy bởi sự kiện/ngày nghỉ "${lockedHoliday.name}".`,
           );
         }
       }
@@ -1655,7 +1788,7 @@ class PlanningService {
 
         if (!isThemeMatch) {
           throw new BadRequest(
-            `Hoạt động "${activity.title}" không thuộc chủ đề "${dateSubTheme.theme?.name || 'hiện tại'}", không thể gán vào ngày này.`
+            `Hoạt động "${activity.title}" không thuộc chủ đề "${dateSubTheme.theme?.name || 'hiện tại'}", không thể gán vào ngày này.`,
           );
         }
       }
@@ -1663,26 +1796,26 @@ class PlanningService {
       // Validate: Activity routine slot must match the targeted slot
       if (activity.routine_slot && slotRoutineSlot && activity.routine_slot !== slotRoutineSlot) {
         throw new BadRequest(
-          `Hoạt động "${activity.title}" thuộc chế độ sinh hoạt khác, không thể gán vào ô "${slotRoutineSlot}".`
+          `Hoạt động "${activity.title}" thuộc chế độ sinh hoạt khác, không thể gán vào ô "${slotRoutineSlot}".`,
         );
       }
 
       // Validate: Activity goal must be allocated to this theme for this class
       if (activity.content?.goal_id) {
-        const isGoalAllocated = await prisma.classThemeGoal.findFirst({
+        const isGoalAllocated = await prisma.classThemeContent.findFirst({
           where: {
             class_id: targetClass.class_id,
             theme_id: dateSubTheme.theme_id,
-            goal_id: activity.content.goal_id,
+            content: { goal_id: activity.content.goal_id },
           },
         });
         if (!isGoalAllocated) {
-          const totalAllocated = await prisma.classThemeGoal.count({
+          const totalAllocated = await prisma.classThemeContent.count({
             where: { class_id: targetClass.class_id, theme_id: dateSubTheme.theme_id },
           });
           if (totalAllocated > 0) {
             throw new BadRequest(
-              `Mục tiêu của hoạt động "${activity.title}" chưa được phân bổ cho chủ đề "${dateSubTheme.theme?.name || ''}" tại lớp này.`
+              `Mục tiêu của hoạt động "${activity.title}" chưa được phân bổ cho chủ đề "${dateSubTheme.theme?.name || ''}" tại lớp này.`,
             );
           }
         }
@@ -1695,11 +1828,12 @@ class PlanningService {
       if (isStNum) orConditions.push({ sub_theme_id: BigInt(strSub) });
       if (isUuidFormat) orConditions.push({ public_id: strSub });
 
-      const st = orConditions.length > 0
-        ? await prisma.subTheme.findFirst({
-            where: { OR: orConditions },
-          })
-        : null;
+      const st =
+        orConditions.length > 0
+          ? await prisma.subTheme.findFirst({
+              where: { OR: orConditions },
+            })
+          : null;
       if (st) targetSubThemeId = st.sub_theme_id;
     } else {
       const fallbackSubTheme = await prisma.subTheme.findFirst({
@@ -1814,7 +1948,8 @@ class PlanningService {
     }
 
     const times = SLOT_TIMES[savedRec.routine_slot] || { start: '08:30', end: '09:15' };
-    const dateFormatted = date || `${scheduledDate.getUTCDate()}/${scheduledDate.getUTCMonth() + 1}`;
+    const dateFormatted =
+      date || `${scheduledDate.getUTCDate()}/${scheduledDate.getUTCMonth() + 1}`;
     const goal = activity.content?.goal;
     const content = activity.content;
 
@@ -1823,8 +1958,10 @@ class PlanningService {
       select: { public_id: true },
     });
 
-    const slotCreatorName = savedRec.creator?.teacher?.full_name || savedRec.creator?.username || null;
-    const slotUpdaterName = savedRec.updater?.teacher?.full_name || savedRec.updater?.username || null;
+    const slotCreatorName =
+      savedRec.creator?.teacher?.full_name || savedRec.creator?.username || null;
+    const slotUpdaterName =
+      savedRec.updater?.teacher?.full_name || savedRec.updater?.username || null;
 
     return {
       id: savedRec.id.toString(),
@@ -1856,12 +1993,16 @@ class PlanningService {
       slotUpdaterName,
       creatorName: slotCreatorName,
       updaterName: slotUpdaterName,
-      activityCreatorName: activity.creator?.teacher?.full_name || activity.creator?.username || null,
-      activityUpdaterName: activity.updater?.teacher?.full_name || activity.updater?.username || null,
+      activityCreatorName:
+        activity.creator?.teacher?.full_name || activity.creator?.username || null,
+      activityUpdaterName:
+        activity.updater?.teacher?.full_name || activity.updater?.username || null,
       criteria: {
         domain: goal?.domain || '',
         domainLabel: DOMAIN_LABELS[goal?.domain] || goal?.domain || '',
-        goal: goal?.goal_code ? `${goal.goal_code} - ${cleanGoalTitle(goal.goal_code, goal.title, targetClass?.age_group)}` : '',
+        goal: goal?.goal_code
+          ? `${goal.goal_code} - ${cleanGoalTitle(goal.goal_code, goal.title, targetClass?.age_group)}`
+          : '',
         goalCode: goal?.goal_code || '',
         goalTitle: cleanGoalTitle(goal?.goal_code, goal?.title, targetClass?.age_group),
         indicator: goal?.indicator_code || '',
@@ -1888,7 +2029,10 @@ class PlanningService {
     const staffAccountId = await this.resolveStaffAccountId(accountId);
 
     if (slot.id && !isNaN(Number(slot.id))) {
-      const times = SLOT_TIMES[slot.routineSlot] || { start: slot.startTime || '08:30', end: slot.endTime || '09:15' };
+      const times = SLOT_TIMES[slot.routineSlot] || {
+        start: slot.startTime || '08:30',
+        end: slot.endTime || '09:15',
+      };
       const updateData = {
         notes: slot.notes || slot.title,
         status: slot.status || 'SCHEDULED',
@@ -1920,7 +2064,9 @@ class PlanningService {
           scheduledDate = new Date(Date.UTC(yearNum, monthNum - 1, dayNum));
         } else if (slot.date.includes('-')) {
           const parts = slot.date.split('T')[0].split('-');
-          scheduledDate = new Date(Date.UTC(parseInt(parts[0], 10), parseInt(parts[1], 10) - 1, parseInt(parts[2], 10)));
+          scheduledDate = new Date(
+            Date.UTC(parseInt(parts[0], 10), parseInt(parts[1], 10) - 1, parseInt(parts[2], 10)),
+          );
         }
         if (scheduledDate) {
           const targetClass = await this.resolveClass(classId);
@@ -1931,13 +2077,19 @@ class PlanningService {
                 school_year_id: targetClass.school_year_id,
                 deleted_at: null,
                 OR: [
-                  { is_teaching_allowed: true, start_date: { lte: scheduledDate }, end_date: { gte: scheduledDate } },
+                  {
+                    is_teaching_allowed: true,
+                    start_date: { lte: scheduledDate },
+                    end_date: { gte: scheduledDate },
+                  },
                   { makeup_date: scheduledDate },
                 ],
               },
             });
             if (!makeupDay) {
-              throw new BadRequest('Không thể xếp hoạt động vào ngày Thứ Bảy do không có lịch học bù được cấu hình.');
+              throw new BadRequest(
+                'Không thể xếp hoạt động vào ngày Thứ Bảy do không có lịch học bù được cấu hình.',
+              );
             }
           }
 
@@ -1961,11 +2113,12 @@ class PlanningService {
             });
 
             if (lockedHoliday) {
-              const affectsGrade = !lockedHoliday.target_grades?.length ||
+              const affectsGrade =
+                !lockedHoliday.target_grades?.length ||
                 lockedHoliday.target_grades.includes(targetClass.age_group);
               if (affectsGrade) {
                 throw new BadRequest(
-                  `Không thể xếp kế hoạch tuần vào ngày ${slot.date} vì đã bị khóa dạy bởi sự kiện/ngày nghỉ "${lockedHoliday.name}".`
+                  `Không thể xếp kế hoạch tuần vào ngày ${slot.date} vì đã bị khóa dạy bởi sự kiện/ngày nghỉ "${lockedHoliday.name}".`,
                 );
               }
             }
@@ -1978,14 +2131,16 @@ class PlanningService {
       if (updateData.routine_slot && updateData.scheduled_date) {
         const targetClass = await this.resolveClass(classId);
         // Clean up any other activities in this target slot to enforce max 1 activity per slot
-        await prisma.subThemeActivity.deleteMany({
-          where: {
-            class_id: targetClass.class_id,
-            scheduled_date: updateData.scheduled_date,
-            routine_slot: updateData.routine_slot,
-            id: { not: BigInt(slot.id) },
-          },
-        }).catch((err) => logger.warn('Failed to clean up target slot duplicate activities:', err));
+        await prisma.subThemeActivity
+          .deleteMany({
+            where: {
+              class_id: targetClass.class_id,
+              scheduled_date: updateData.scheduled_date,
+              routine_slot: updateData.routine_slot,
+              id: { not: BigInt(slot.id) },
+            },
+          })
+          .catch((err) => logger.warn('Failed to clean up target slot duplicate activities:', err));
       }
 
       const updated = await prisma.subThemeActivity.update({
@@ -2006,24 +2161,27 @@ class PlanningService {
         if (isActNum) orConditions.push({ activity_id: BigInt(strAct) });
         if (isUuidFormat) orConditions.push({ public_id: strAct });
 
-        const act = orConditions.length > 0
-          ? await prisma.educationalActivity.findFirst({
-              where: { OR: orConditions, deleted_at: null },
-            })
-          : null;
+        const act =
+          orConditions.length > 0
+            ? await prisma.educationalActivity.findFirst({
+                where: { OR: orConditions, deleted_at: null },
+              })
+            : null;
         if (act) {
-          await prisma.educationalActivity.update({
-            where: { activity_id: act.activity_id },
-            data: {
-              title: slot.title.trim(),
-              objective: slot.objective || '',
-              preparation: slot.preparation || '',
-              procedure: slot.procedure || '',
-              evaluation_criteria: slot.evaluationCriteria || slot.evaluation || '',
-              updated_by: staffAccountId,
-              updated_at: new Date(),
-            },
-          }).catch((err) => logger.warn('Could not update educational activity content:', err));
+          await prisma.educationalActivity
+            .update({
+              where: { activity_id: act.activity_id },
+              data: {
+                title: slot.title.trim(),
+                objective: slot.objective || '',
+                preparation: slot.preparation || '',
+                procedure: slot.procedure || '',
+                evaluation_criteria: slot.evaluationCriteria || slot.evaluation || '',
+                updated_by: staffAccountId,
+                updated_at: new Date(),
+              },
+            })
+            .catch((err) => logger.warn('Could not update educational activity content:', err));
         }
       }
 
@@ -2153,7 +2311,7 @@ class PlanningService {
                 updated_by: staffAccountId,
                 updated_at: new Date(),
               },
-            })
+            }),
           );
         }
       }
@@ -2203,10 +2361,12 @@ class PlanningService {
 
         for (let i = 0; i < remaining.length; i++) {
           if (remaining[i].order_index !== i + 1) {
-            await prisma.subThemeActivity.update({
-              where: { id: remaining[i].id },
-              data: { order_index: i + 1 },
-            }).catch(() => {});
+            await prisma.subThemeActivity
+              .update({
+                where: { id: remaining[i].id },
+                data: { order_index: i + 1 },
+              })
+              .catch(() => {});
           }
         }
       }
@@ -2337,7 +2497,7 @@ class PlanningService {
       user?.role === 'VICE_PRINCIPAL' ||
       user?.role?.toLowerCase()?.includes('principal') ||
       user?.role?.toLowerCase()?.includes('bgh') ||
-      user?.role === 'ADMIN'
+      user?.role === 'ADMIN',
     );
 
     // Kiểm tra trạng thái công bố bộ chủ đề và khung mục tiêu
@@ -2368,8 +2528,8 @@ class PlanningService {
       const lockMsg = !isGoalBankPublished
         ? `Ngân hàng mục tiêu ${gradeText} chưa được công bố. Vui lòng liên hệ Ban Giám hiệu.`
         : gradeText && yearText
-        ? `Hiện tại Ban Giám Hiệu chưa ban hành bộ chủ đề và mục tiêu giáo dục áp dụng cho ${gradeText} (${yearText}). Giáo viên vui lòng liên hệ Ban Giám Hiệu để cập nhật kế hoạch chính thức.`
-        : 'Hiện tại Ban Giám Hiệu chưa ban hành bộ chủ đề và mục tiêu giáo dục áp dụng cho khối lớp này. Giáo viên vui lòng liên hệ Ban Giám Hiệu để cập nhật kế hoạch chính thức.';
+          ? `Hiện tại Ban Giám Hiệu chưa ban hành bộ chủ đề và mục tiêu giáo dục áp dụng cho ${gradeText} (${yearText}). Giáo viên vui lòng liên hệ Ban Giám Hiệu để cập nhật kế hoạch chính thức.`
+          : 'Hiện tại Ban Giám Hiệu chưa ban hành bộ chủ đề và mục tiêu giáo dục áp dụng cho khối lớp này. Giáo viên vui lòng liên hệ Ban Giám Hiệu để cập nhật kế hoạch chính thức.';
 
       return {
         isCurriculumPublished: false,
@@ -2478,24 +2638,7 @@ class PlanningService {
       LA: 'Khối Lớp Lá (5–6T)',
     };
 
-    // Load real persisted allocations from PostgreSQL
-    let dbAllocations = await prisma.classThemeGoal.findMany({
-      where: {
-        class_id: targetClass.class_id,
-      },
-      include: {
-        goal: {
-          include: {
-            contents: {
-              where: { deleted_at: null },
-              orderBy: { content_id: 'asc' },
-            },
-          },
-        },
-      },
-    });
-
-    // Also load granular content-level allocations (class_theme_contents)
+    // Load granular content-level allocations (class_theme_contents)
     let dbContentAllocations = [];
     try {
       dbContentAllocations = await prisma.classThemeContent.findMany({
@@ -2505,14 +2648,23 @@ class PlanningService {
         include: {
           content: {
             include: {
-              goal: true,
+              goal: {
+                include: {
+                  contents: {
+                    where: { deleted_at: null },
+                    orderBy: { content_id: 'asc' },
+                  },
+                },
+              },
             },
           },
         },
       });
     } catch (err) {
-      // Table may not exist yet in older environments
+      logger.warn('classThemeContent query error in getTargetAllocation:', err.message);
     }
+
+    const dbAllocations = deriveGoalAllocationsFromContents(dbContentAllocations);
 
     // Also load classThemePlans to determine read-only lock state specifically per theme
     let classPlans = [];
@@ -2565,7 +2717,8 @@ class PlanningService {
         st.activities.forEach((sta) => {
           const g = sta.activity?.content?.goal;
           if (g) {
-            const fullGoal = allGoals.find((ag) => ag.goal_id.toString() === g.goal_id.toString()) || g;
+            const fullGoal =
+              allGoals.find((ag) => ag.goal_id.toString() === g.goal_id.toString()) || g;
             const goalObj = formatGoal(fullGoal);
             branchGoalMap.set(g.goal_id.toString(), goalObj);
             themeGoalMap.set(g.goal_id.toString(), goalObj);
@@ -2658,7 +2811,10 @@ class PlanningService {
 
       const plan = planMap.get(t.theme_id.toString());
       const themePlanStatus = plan?.status || 'DRAFT';
-      const isThemeReadOnly = themePlanStatus === 'USED' || themePlanStatus === 'SUBMITTED' || themePlanStatus === 'PENDING_APPROVAL';
+      const isThemeReadOnly =
+        themePlanStatus === 'APPROVED' ||
+        themePlanStatus === 'SUBMITTED' ||
+        themePlanStatus === 'PENDING_APPROVAL';
 
       return {
         id: t.public_id || t.theme_id.toString(),
@@ -2692,6 +2848,7 @@ class PlanningService {
         where: {
           theme_id: { in: publishedThemeIds },
           deleted_at: null,
+          OR: [{ class_id: targetClass.class_id }, { class_id: null }],
         },
         select: {
           activity_id: true,
@@ -2773,8 +2930,14 @@ class PlanningService {
         holidays = rawHolidays.map((h) => ({
           id: h.holiday_id != null ? h.holiday_id.toString() : undefined,
           name: h.name,
-          startDate: h.start_date instanceof Date ? h.start_date.toISOString().slice(0, 10) : String(h.start_date).slice(0, 10),
-          endDate: h.end_date instanceof Date ? h.end_date.toISOString().slice(0, 10) : String(h.end_date).slice(0, 10),
+          startDate:
+            h.start_date instanceof Date
+              ? h.start_date.toISOString().slice(0, 10)
+              : String(h.start_date).slice(0, 10),
+          endDate:
+            h.end_date instanceof Date
+              ? h.end_date.toISOString().slice(0, 10)
+              : String(h.end_date).slice(0, 10),
           isTeachingAllowed: h.is_teaching_allowed,
           description: h.description,
         }));
@@ -2795,16 +2958,17 @@ class PlanningService {
         ageGroup: targetClass.age_group,
         ageGroupLabel: AGE_GROUP_LABELS[targetClass.age_group] || targetClass.age_group,
         yearName: targetClass.school_year?.name || 'Năm học 2026–2027',
-        schoolYearId: targetClass.school_year_id != null ? targetClass.school_year_id.toString() : null,
+        schoolYearId:
+          targetClass.school_year_id != null ? targetClass.school_year_id.toString() : null,
         startDate: targetClass.school_year?.start_date
-          ? (targetClass.school_year.start_date instanceof Date
-              ? targetClass.school_year.start_date.toISOString().slice(0, 10)
-              : String(targetClass.school_year.start_date).slice(0, 10))
+          ? targetClass.school_year.start_date instanceof Date
+            ? targetClass.school_year.start_date.toISOString().slice(0, 10)
+            : String(targetClass.school_year.start_date).slice(0, 10)
           : null,
         endDate: targetClass.school_year?.end_date
-          ? (targetClass.school_year.end_date instanceof Date
-              ? targetClass.school_year.end_date.toISOString().slice(0, 10)
-              : String(targetClass.school_year.end_date).slice(0, 10))
+          ? targetClass.school_year.end_date instanceof Date
+            ? targetClass.school_year.end_date.toISOString().slice(0, 10)
+            : String(targetClass.school_year.end_date).slice(0, 10)
           : null,
       },
     };
@@ -2822,12 +2986,14 @@ class PlanningService {
       user?.role === 'VICE_PRINCIPAL' ||
       user?.role?.toLowerCase()?.includes('principal') ||
       user?.role?.toLowerCase()?.includes('bgh') ||
-      user?.role === 'ADMIN'
+      user?.role === 'ADMIN',
     );
     const isCurriculumPublished = themes.length > 0 && themes.some((t) => t.status === 'PUBLISHED');
     if (!isPrincipalOrBgh) {
       if (!isCurriculumPublished) {
-        throw new Forbidden('Bộ chủ đề giáo dục chưa được công bố. Vui lòng liên hệ Ban giám hiệu.');
+        throw new Forbidden(
+          'Bộ chủ đề giáo dục chưa được công bố. Vui lòng liên hệ Ban giám hiệu.',
+        );
       }
       const approvedCount = await prisma.educationalGoal.count({
         where: {
@@ -2838,17 +3004,23 @@ class PlanningService {
         },
       });
       if (approvedCount === 0) {
-        throw new Forbidden('Ngân hàng mục tiêu chưa được công bố. Vui lòng liên hệ Ban giám hiệu.');
+        throw new Forbidden(
+          'Ngân hàng mục tiêu chưa được công bố. Vui lòng liên hệ Ban giám hiệu.',
+        );
       }
     }
 
     let resolvedThemeId = null;
     if (themeId) {
-      const isNum = typeof themeId === 'number' || (typeof themeId === 'string' && /^\d+$/.test(String(themeId).trim()));
+      const isNum =
+        typeof themeId === 'number' ||
+        (typeof themeId === 'string' && /^\d+$/.test(String(themeId).trim()));
       if (isNum) {
         resolvedThemeId = BigInt(themeId);
       } else {
-        const matched = themes.find((t) => t.public_id === String(themeId) || String(t.theme_id) === String(themeId));
+        const matched = themes.find(
+          (t) => t.public_id === String(themeId) || String(t.theme_id) === String(themeId),
+        );
         if (matched) {
           resolvedThemeId = matched.theme_id;
         } else {
@@ -2889,12 +3061,13 @@ class PlanningService {
         if (numCIds.length > 0) orConds.push({ content_id: { in: numCIds } });
         if (uuidCIds.length > 0) orConds.push({ public_id: { in: uuidCIds } });
 
-        const matchedContents = orConds.length > 0
-          ? await prisma.educationalContent.findMany({
-              where: { OR: orConds, deleted_at: null },
-              select: { content_id: true, goal_id: true },
-            })
-          : [];
+        const matchedContents =
+          orConds.length > 0
+            ? await prisma.educationalContent.findMany({
+                where: { OR: orConds, deleted_at: null },
+                select: { content_id: true, goal_id: true },
+              })
+            : [];
         validContentIds = matchedContents.map((c) => c.content_id);
         validGoalIds = Array.from(new Set(matchedContents.map((c) => c.goal_id)));
       } else {
@@ -2915,12 +3088,13 @@ class PlanningService {
       if (uuidIds.length > 0) orConditions.push({ public_id: { in: uuidIds } });
       if (codeIds.length > 0) orConditions.push({ goal_code: { in: codeIds } });
 
-      const matchedGoals = orConditions.length > 0
-        ? await prisma.educationalGoal.findMany({
-            where: { OR: orConditions },
-            select: { goal_id: true },
-          })
-        : [];
+      const matchedGoals =
+        orConditions.length > 0
+          ? await prisma.educationalGoal.findMany({
+              where: { OR: orConditions },
+              select: { goal_id: true },
+            })
+          : [];
       const extraGoalIds = matchedGoals.map((g) => g.goal_id);
       validGoalIds = Array.from(new Set([...validGoalIds, ...extraGoalIds]));
 
@@ -2934,45 +3108,21 @@ class PlanningService {
       }
     }
 
-    // Atomically persist to PostgreSQL (class_theme_contents and legacy class_theme_goals)
+    // Atomically persist to PostgreSQL (class_theme_contents)
     await prisma.$transaction(async (tx) => {
-      // 1. Update class_theme_contents (granular)
-      try {
-        await tx.classThemeContent.deleteMany({
-          where: {
-            class_id: targetClass.class_id,
-            theme_id: resolvedThemeId,
-          },
-        });
-
-        if (validContentIds.length > 0) {
-          await tx.classThemeContent.createMany({
-            data: validContentIds.map((cId) => ({
-              class_id: targetClass.class_id,
-              theme_id: resolvedThemeId,
-              content_id: cId,
-            })),
-            skipDuplicates: true,
-          });
-        }
-      } catch (err) {
-        console.warn('class_theme_contents table sync warning:', err.message);
-      }
-
-      // 2. Sync to class_theme_goals for 100% backward compatibility
-      await tx.classThemeGoal.deleteMany({
+      await tx.classThemeContent.deleteMany({
         where: {
           class_id: targetClass.class_id,
           theme_id: resolvedThemeId,
         },
       });
 
-      if (validGoalIds.length > 0) {
-        await tx.classThemeGoal.createMany({
-          data: validGoalIds.map((gId) => ({
+      if (validContentIds.length > 0) {
+        await tx.classThemeContent.createMany({
+          data: validContentIds.map((cId) => ({
             class_id: targetClass.class_id,
             theme_id: resolvedThemeId,
-            goal_id: gId,
+            content_id: cId,
           })),
           skipDuplicates: true,
         });
@@ -2997,7 +3147,9 @@ class PlanningService {
 
   async publishAllocation({ classId, user }) {
     const targetClass = await this.resolveClass(classId);
-    const teacherAccountIds = await notificationService.getClassTeacherAccountIds(targetClass.class_id);
+    const teacherAccountIds = await notificationService.getClassTeacherAccountIds(
+      targetClass.class_id,
+    );
     const bghAccountIds = await notificationService.getPrincipalAccountIds();
 
     await notificationService.emitSystemNotification({
@@ -3024,8 +3176,13 @@ class PlanningService {
     if (!classId) return;
     try {
       const targetClass = await this.resolveClass(classId);
-      if (targetClass?.school_year?.status === 'COMPLETED' || targetClass?.school_year?.status === 'ENDED') {
-        throw new Forbidden('Năm học đã kết thúc. Kế hoạch giáo dục chỉ có thể xem, không thể chỉnh sửa.');
+      if (
+        targetClass?.school_year?.status === 'COMPLETED' ||
+        targetClass?.school_year?.status === 'ENDED'
+      ) {
+        throw new Forbidden(
+          'Năm học đã kết thúc. Kế hoạch giáo dục chỉ có thể xem, không thể chỉnh sửa.',
+        );
       }
       if (!themeId) return;
       const theme = await prisma.curriculumTheme.findFirst({
@@ -3046,11 +3203,11 @@ class PlanningService {
         select: { status: true },
       });
 
-      if (plan && (plan.status === 'PENDING_APPROVAL' || plan.status === 'USED')) {
+      if (plan && (plan.status === 'PENDING_APPROVAL' || plan.status === 'APPROVED')) {
         throw new Forbidden(
           plan.status === 'PENDING_APPROVAL'
             ? 'Kế hoạch giáo dục chủ đề này đang chờ Ban Giám Hiệu phê duyệt, không thể chỉnh sửa.'
-            : 'Kế hoạch giáo dục chủ đề này đã được Ban Giám Hiệu phê duyệt và đưa vào áp dụng, không thể chỉnh sửa.'
+            : 'Kế hoạch giáo dục chủ đề này đã được Ban Giám Hiệu phê duyệt và đưa vào áp dụng, không thể chỉnh sửa.',
         );
       }
     } catch (err) {
@@ -3150,16 +3307,21 @@ class PlanningService {
     }
 
     const currentStatus = plan?.status || 'DRAFT';
-    const isReadOnly = currentStatus === 'PENDING_APPROVAL' || currentStatus === 'USED';
+    const isReadOnly = currentStatus === 'PENDING_APPROVAL' || currentStatus === 'APPROVED';
 
     // 1. Phân bổ mục tiêu (Goals count)
-    const themeGoals = await prisma.classThemeGoal.findMany({
+    const themeContentAllocs = await prisma.classThemeContent.findMany({
       where: {
         class_id: targetClass.class_id,
         theme_id: theme.theme_id,
       },
-      select: { goal_id: true },
+      select: {
+        class_id: true,
+        theme_id: true,
+        content: { select: { goal_id: true } },
+      },
     });
+    const themeGoals = deriveGoalAllocationsFromContents(themeContentAllocs);
     const totalGoals = themeGoals.length;
 
     // 2. Hoạt động giáo dục (Activities count)
@@ -3179,15 +3341,22 @@ class PlanningService {
     const totalWeeks = calculateThemeWeeks(theme.start_date, theme.end_date, subThemes.length);
     const subThemeIds = subThemes.map((st) => st.sub_theme_id);
 
-    const scheduledRecords = subThemeIds.length > 0
-      ? await prisma.subThemeActivity.findMany({
-          where: {
-            class_id: targetClass.class_id,
-            sub_theme_id: { in: subThemeIds },
-          },
-          select: { id: true, sub_theme_id: true, scheduled_date: true, day_of_week: true, routine_slot: true },
-        })
-      : [];
+    const scheduledRecords =
+      subThemeIds.length > 0
+        ? await prisma.subThemeActivity.findMany({
+            where: {
+              class_id: targetClass.class_id,
+              sub_theme_id: { in: subThemeIds },
+            },
+            select: {
+              id: true,
+              sub_theme_id: true,
+              scheduled_date: true,
+              day_of_week: true,
+              routine_slot: true,
+            },
+          })
+        : [];
 
     const scheduledWeekIndices = new Set();
     const themeStart = theme.start_date ? new Date(theme.start_date) : null;
@@ -3202,11 +3371,15 @@ class PlanningService {
       }
     }
 
-    const scheduledWeeks = scheduledWeekIndices.size > 0
-      ? scheduledWeekIndices.size
-      : (scheduledRecords.length > 0
-          ? Math.min(totalWeeks, new Set(scheduledRecords.map((r) => r.sub_theme_id.toString())).size)
-          : 0);
+    const scheduledWeeks =
+      scheduledWeekIndices.size > 0
+        ? scheduledWeekIndices.size
+        : scheduledRecords.length > 0
+          ? Math.min(
+              totalWeeks,
+              new Set(scheduledRecords.map((r) => r.sub_theme_id.toString())).size,
+            )
+          : 0;
     const totalScheduledSlots = scheduledRecords.length;
     const totalExpectedSlots = totalWeeks * 35;
     const isSlotsFull = totalExpectedSlots > 0 && totalScheduledSlots >= totalExpectedSlots;
@@ -3245,7 +3418,8 @@ class PlanningService {
       }
     });
 
-    const isMinActivitiesPerDayMet = invalidDays.length === 0 && !hasSundayActivity && totalScheduledSlots > 0;
+    const isMinActivitiesPerDayMet =
+      invalidDays.length === 0 && !hasSundayActivity && totalScheduledSlots > 0;
 
     // 4. Tiêu chí hoàn thiện (Readiness / Checklist) theo quy định chuẩn
     const missingItems = [];
@@ -3260,7 +3434,7 @@ class PlanningService {
     }
     if (invalidDays.length > 0) {
       missingItems.push(
-        `Chưa đạt tối thiểu 3 HĐGD/ngày tại: ${invalidDays.slice(0, 3).join(', ')}${invalidDays.length > 3 ? '...' : ''}`
+        `Chưa đạt tối thiểu 3 HĐGD/ngày tại: ${invalidDays.slice(0, 3).join(', ')}${invalidDays.length > 3 ? '...' : ''}`,
       );
     }
 
@@ -3342,41 +3516,49 @@ class PlanningService {
       orderBy: { start_date: 'asc' },
     });
 
-    const totalWeeks = calculateThemeWeeks(resolvedTheme.start_date, resolvedTheme.end_date, subThemes.length);
+    const totalWeeks = calculateThemeWeeks(
+      resolvedTheme.start_date,
+      resolvedTheme.end_date,
+      subThemes.length,
+    );
     const subThemeIds = subThemes.map((st) => st.sub_theme_id);
 
-    const scheduledRecords = subThemeIds.length > 0
-      ? await prisma.subThemeActivity.findMany({
-          where: {
-            class_id: targetClass.class_id,
-            sub_theme_id: { in: subThemeIds },
-          },
-          select: {
-            id: true,
-            sub_theme_id: true,
-            day_of_week: true,
-            routine_slot: true,
-          },
-        })
-      : [];
+    const scheduledRecords =
+      subThemeIds.length > 0
+        ? await prisma.subThemeActivity.findMany({
+            where: {
+              class_id: targetClass.class_id,
+              sub_theme_id: { in: subThemeIds },
+            },
+            select: {
+              id: true,
+              sub_theme_id: true,
+              day_of_week: true,
+              routine_slot: true,
+            },
+          })
+        : [];
 
-    const classGoalsCount = await prisma.classThemeGoal.count({
+    const classGoalsCount = await prisma.classThemeContent.count({
       where: {
         class_id: targetClass.class_id,
         theme_id: resolvedTheme.theme_id,
-        goal: { deleted_at: null },
+        content: {
+          deleted_at: null,
+          goal: { deleted_at: null },
+        },
       },
     });
 
     if (classGoalsCount === 0) {
       throw new BadRequest(
-        `Kế hoạch chủ đề "${resolvedThemeName}" chưa phân bổ mục tiêu giáo dục. Vui lòng chọn mục tiêu trước khi nộp cho BGH.`
+        `Kế hoạch chủ đề "${resolvedThemeName}" chưa phân bổ mục tiêu giáo dục. Vui lòng chọn mục tiêu trước khi nộp cho BGH.`,
       );
     }
 
     if (totalWeeks > 0 && scheduledRecords.length === 0) {
       throw new BadRequest(
-        `Thời khóa biểu chủ đề "${resolvedThemeName}" chưa có hoạt động giáo dục nào. Vui lòng xếp hoạt động thời khóa biểu trước khi nộp cho Ban Giám Hiệu.`
+        `Thời khóa biểu chủ đề "${resolvedThemeName}" chưa có hoạt động giáo dục nào. Vui lòng xếp hoạt động thời khóa biểu trước khi nộp cho Ban Giám Hiệu.`,
       );
     }
 
@@ -3384,7 +3566,7 @@ class PlanningService {
     const hasSunday = scheduledRecords.some((r) => r.day_of_week === 'SUNDAY');
     if (hasSunday) {
       throw new BadRequest(
-        `Theo quy định của nhà trường, không xếp lịch hoạt động giáo dục vào Chủ nhật. Vui lòng gỡ hoạt động vào Chủ nhật trước khi nộp kế hoạch.`
+        `Theo quy định của nhà trường, không xếp lịch hoạt động giáo dục vào Chủ nhật. Vui lòng gỡ hoạt động vào Chủ nhật trước khi nộp kế hoạch.`,
       );
     }
 
@@ -3422,12 +3604,14 @@ class PlanningService {
 
     if (invalidDays.length > 0) {
       throw new BadRequest(
-        `Theo quy định của nhà trường, mỗi ngày dạy học cần có tối thiểu 3 hoạt động giáo dục (ưu tiên: Đón trẻ, Thể dục sáng, Trả trẻ) và tối đa 7 hoạt động. Các ngày sau chưa đủ tối thiểu: ${invalidDays.join(', ')}.`
+        `Theo quy định của nhà trường, mỗi ngày dạy học cần có tối thiểu 3 hoạt động giáo dục (ưu tiên: Đón trẻ, Thể dục sáng, Trả trẻ) và tối đa 7 hoạt động. Các ngày sau chưa đủ tối thiểu: ${invalidDays.join(', ')}.`,
       );
     }
 
     const bghAccountIds = await notificationService.getPrincipalAccountIds();
-    const senderAccountId = await this.resolveStaffAccountId(user?.accountId || user?.account_id || user?.sub);
+    const senderAccountId = await this.resolveStaffAccountId(
+      user?.accountId || user?.account_id || user?.sub,
+    );
 
     // Persist to class_theme_plans
     const plan = await prisma.classThemePlan.upsert({
@@ -3499,8 +3683,12 @@ class PlanningService {
     }
 
     const resolvedThemeName = themeName || resolvedTheme.name;
-    const teacherAccountIds = await notificationService.getClassTeacherAccountIds(targetClass.class_id);
-    const principalAccountId = await this.resolveStaffAccountId(user?.accountId || user?.account_id || user?.sub);
+    const teacherAccountIds = await notificationService.getClassTeacherAccountIds(
+      targetClass.class_id,
+    );
+    const principalAccountId = await this.resolveStaffAccountId(
+      user?.accountId || user?.account_id || user?.sub,
+    );
 
     const trimmedApprovalNote = typeof note === 'string' && note.trim() ? note.trim() : null;
 
@@ -3513,7 +3701,7 @@ class PlanningService {
         },
       },
       update: {
-        status: 'USED',
+        status: 'APPROVED',
         reviewed_at: new Date(),
         reviewed_by: principalAccountId || null,
         ...(trimmedApprovalNote ? { review_note: trimmedApprovalNote } : {}),
@@ -3522,7 +3710,7 @@ class PlanningService {
       create: {
         class_id: targetClass.class_id,
         theme_id: resolvedTheme.theme_id,
-        status: 'USED',
+        status: 'APPROVED',
         reviewed_at: new Date(),
         reviewed_by: principalAccountId || null,
         review_note: trimmedApprovalNote,
@@ -3551,7 +3739,7 @@ class PlanningService {
       message: 'Đã phê duyệt kế hoạch chủ đề thành công',
       classId: targetClass.public_id,
       themeId: resolvedTheme.public_id,
-      status: 'USED',
+      status: 'APPROVED',
       reviewedAt: plan.reviewed_at?.toISOString(),
     };
   }
@@ -3579,8 +3767,12 @@ class PlanningService {
     }
 
     const resolvedThemeName = themeName || resolvedTheme.name;
-    const teacherAccountIds = await notificationService.getClassTeacherAccountIds(targetClass.class_id);
-    const principalAccountId = await this.resolveStaffAccountId(user?.accountId || user?.account_id || user?.sub);
+    const teacherAccountIds = await notificationService.getClassTeacherAccountIds(
+      targetClass.class_id,
+    );
+    const principalAccountId = await this.resolveStaffAccountId(
+      user?.accountId || user?.account_id || user?.sub,
+    );
 
     // Update in class_theme_plans
     const plan = await prisma.classThemePlan.upsert({
@@ -3636,10 +3828,20 @@ class PlanningService {
   /**
    * Get theme plan submissions list for BGH Review Dashboard
    */
-  async getThemePlanSubmissions({ schoolYearId, ageGroup, classId, themeId, status, page = 1, limit = 20 }) {
-    const where = {};
+  async getThemePlanSubmissions({
+    schoolYearId,
+    ageGroup,
+    classId,
+    themeId,
+    status,
+    page = 1,
+    limit = 20,
+  }) {
+    const where = {
+      status: { not: 'DRAFT' },
+    };
 
-    if (status) {
+    if (status && status !== 'DRAFT') {
       where.status = status;
     }
 
@@ -3740,10 +3942,24 @@ class PlanningService {
   }
 
   async getThemePlanMatrix({ schoolYearId, ageGroup }) {
+    const emptyMatrixResponse = {
+      schoolYear: null,
+      stats: {
+        totalClasses: 0,
+        totalPlans: 0,
+        pendingCount: 0,
+        approvedCount: 0,
+        rejectedCount: 0,
+        draftCount: 0,
+      },
+      groups: [],
+      matrix: {},
+    };
+
     // 1. Resolve school year
     let targetSchoolYearId;
-    if (schoolYearId && !isNaN(Number(schoolYearId))) {
-      targetSchoolYearId = BigInt(String(schoolYearId));
+    if (schoolYearId && /^\d+$/.test(String(schoolYearId).trim())) {
+      targetSchoolYearId = BigInt(String(schoolYearId).trim());
     } else {
       const activeSy = await prisma.schoolYear.findFirst({
         where: { status: 'ACTIVE', deleted_at: null },
@@ -3762,16 +3978,11 @@ class PlanningService {
     }
 
     if (!targetSchoolYearId) {
-      return {
-        schoolYear: null,
-        stats: { totalClasses: 0, totalPlans: 0, pendingCount: 0, approvedCount: 0, rejectedCount: 0, draftCount: 0 },
-        groups: [],
-        matrix: {},
-      };
+      return emptyMatrixResponse;
     }
 
-    const schoolYear = await prisma.schoolYear.findUnique({
-      where: { school_year_id: targetSchoolYearId },
+    const schoolYear = await prisma.schoolYear.findFirst({
+      where: { school_year_id: targetSchoolYearId, deleted_at: null },
       select: {
         school_year_id: true,
         name: true,
@@ -3780,6 +3991,10 @@ class PlanningService {
         end_date: true,
       },
     });
+
+    if (!schoolYear) {
+      return emptyMatrixResponse;
+    }
 
     // 2. Fetch classes
     const classWhere = {
@@ -3841,15 +4056,19 @@ class PlanningService {
 
     // 4. Fetch plans
     const classIds = classes.map((c) => c.class_id);
-    const plans = classIds.length > 0 ? await prisma.classThemePlan.findMany({
-      where: {
-        class_id: { in: classIds },
-      },
-      include: {
-        submitter: { select: { account_id: true, username: true } },
-        reviewer: { select: { account_id: true, username: true } },
-      },
-    }) : [];
+    const plans =
+      classIds.length > 0
+        ? await prisma.classThemePlan.findMany({
+            where: {
+              class_id: { in: classIds },
+              status: { not: 'DRAFT' },
+            },
+            include: {
+              submitter: { select: { account_id: true, username: true } },
+              reviewer: { select: { account_id: true, username: true } },
+            },
+          })
+        : [];
 
     // 5. Index plans by `${class_id}_${theme_id}`
     const matrix = {};
@@ -3875,7 +4094,7 @@ class PlanningService {
       };
 
       if (p.status === 'PENDING_APPROVAL') pendingCount++;
-      else if (p.status === 'USED') approvedCount++;
+      else if (p.status === 'APPROVED') approvedCount++;
       else if (p.status === 'REJECTED') rejectedCount++;
       else if (p.status === 'DRAFT') draftCount++;
     }
@@ -3903,7 +4122,9 @@ class PlanningService {
           name: c.name,
           ageGroup: c.age_group,
           roomNumber: c.room_number,
-          teachers: (c.teacher_classes || []).map((tc) => tc.teacher.full_name),
+          teachers: (c.teacher_classes || [])
+            .map((tc) => tc.teacher?.full_name)
+            .filter(Boolean),
         }));
 
       const groupThemes = themes
@@ -3975,7 +4196,7 @@ class PlanningService {
     };
   }
 
-  async getThemePlanAppraisalPreview({ classId, themeId }) {
+  async getThemePlanAppraisalPreview({ classId, themeId, userRole }) {
     const targetClass = await this.resolveClass(classId);
 
     // Resolve theme
@@ -3985,8 +4206,8 @@ class PlanningService {
       where: isUuid(strTheme)
         ? { public_id: strTheme }
         : isNum
-        ? { theme_id: BigInt(strTheme) }
-        : { name: strTheme, age_group: targetClass.age_group },
+          ? { theme_id: BigInt(strTheme) }
+          : { name: strTheme, age_group: targetClass.age_group },
       include: {
         sub_themes: {
           where: { deleted_at: null },
@@ -4011,27 +4232,36 @@ class PlanningService {
       },
     });
 
+    const normalizedRole = String(userRole || '').toUpperCase();
+    const isBghOrAdmin = normalizedRole.includes('BGH') || normalizedRole === 'ADMIN';
+    if (isBghOrAdmin && (!plan || plan.status === 'DRAFT')) {
+      throw new Forbidden('Giáo viên chưa gửi duyệt kế hoạch này nên Ban Giám Hiệu chưa thể xem bản nháp.');
+    }
+
     // Subthemes & weekly timetable
     const subThemesList = theme.sub_themes || [];
     const subThemeIds = subThemesList.map((st) => st.sub_theme_id);
 
     // Fetch scheduled activities for this class across all subThemes of this theme
-    const scheduledRecords = subThemeIds.length > 0 ? await prisma.subThemeActivity.findMany({
-      where: {
-        class_id: targetClass.class_id,
-        sub_theme_id: { in: subThemeIds },
-      },
-      include: {
-        activity: {
-          include: {
-            content: {
-              include: { goal: true },
+    const scheduledRecords =
+      subThemeIds.length > 0
+        ? await prisma.subThemeActivity.findMany({
+            where: {
+              class_id: targetClass.class_id,
+              sub_theme_id: { in: subThemeIds },
             },
-          },
-        },
-      },
-      orderBy: [{ scheduled_date: 'asc' }, { routine_slot: 'asc' }, { order_index: 'asc' }],
-    }) : [];
+            include: {
+              activity: {
+                include: {
+                  content: {
+                    include: { goal: true },
+                  },
+                },
+              },
+            },
+            orderBy: [{ scheduled_date: 'asc' }, { routine_slot: 'asc' }, { order_index: 'asc' }],
+          })
+        : [];
 
     // Group activities by week -> day of week (Hiển thị đủ từng tuần lịch thực tế)
     let globalWeekNum = 1;
@@ -4096,26 +4326,39 @@ class PlanningService {
     }
 
     // Fetch goals for this class & theme
-    const themeGoals = await prisma.classThemeGoal.findMany({
+    const themeContentAllocs = await prisma.classThemeContent.findMany({
       where: {
         class_id: targetClass.class_id,
         theme_id: theme.theme_id,
       },
       include: {
-        goal: true,
+        content: {
+          include: { goal: true },
+        },
       },
     });
+    const themeGoals = deriveGoalAllocationsFromContents(themeContentAllocs);
 
     // Group goals by 5 domains
     const DOMAIN_MAP = {
       PHYSICAL: { label: 'Phát triển Thể chất', key: 'PHYSICAL', color: 'blue' },
       COGNITIVE: { label: 'Phát triển Nhận thức', key: 'COGNITIVE', color: 'indigo' },
       LANGUAGE: { label: 'Phát triển Ngôn ngữ', key: 'LANGUAGE', color: 'emerald' },
-      SOCIO_EMOTIONAL: { label: 'Tình cảm & Kỹ năng xã hội', key: 'SOCIO_EMOTIONAL', color: 'amber' },
+      SOCIO_EMOTIONAL: {
+        label: 'Tình cảm & Kỹ năng xã hội',
+        key: 'SOCIO_EMOTIONAL',
+        color: 'amber',
+      },
       AESTHETIC: { label: 'Phát triển Thẩm mỹ', key: 'AESTHETIC', color: 'rose' },
     };
 
-    const domainsSummary = ['PHYSICAL', 'COGNITIVE', 'LANGUAGE', 'SOCIO_EMOTIONAL', 'AESTHETIC'].map((dKey) => {
+    const domainsSummary = [
+      'PHYSICAL',
+      'COGNITIVE',
+      'LANGUAGE',
+      'SOCIO_EMOTIONAL',
+      'AESTHETIC',
+    ].map((dKey) => {
       const matched = themeGoals.filter((tg) => tg.goal?.domain === dKey);
       const meta = DOMAIN_MAP[dKey];
       return {
@@ -4236,10 +4479,15 @@ class PlanningService {
     });
 
     // 3. Goal counts by theme
-    const classGoals = await prisma.classThemeGoal.findMany({
+    const classContentAllocs = await prisma.classThemeContent.findMany({
       where: { class_id: targetClass.class_id },
-      select: { theme_id: true, goal_id: true },
+      select: {
+        class_id: true,
+        theme_id: true,
+        content: { select: { goal_id: true } },
+      },
     });
+    const classGoals = deriveGoalAllocationsFromContents(classContentAllocs);
     const goalsCountByTheme = new Map();
     classGoals.forEach((cg) => {
       const k = cg.theme_id.toString();
@@ -4282,16 +4530,19 @@ class PlanningService {
 
       const sDate = th.start_date ? th.start_date.toISOString().slice(0, 10) : '';
       const eDate = th.end_date ? th.end_date.toISOString().slice(0, 10) : '';
-      const dateRange = th.start_date && th.end_date
-        ? `${pad(th.start_date.getDate())}/${pad(th.start_date.getMonth() + 1)} – ${pad(th.end_date.getDate())}/${pad(th.end_date.getMonth() + 1)}/${th.end_date.getFullYear()}`
-        : '';
+      const dateRange =
+        th.start_date && th.end_date
+          ? `${pad(th.start_date.getDate())}/${pad(th.start_date.getMonth() + 1)} – ${pad(th.end_date.getDate())}/${pad(th.end_date.getMonth() + 1)}/${th.end_date.getFullYear()}`
+          : '';
 
       const isCurrent = th.start_date && th.end_date && th.start_date <= now && now <= th.end_date;
 
       const subThemes = th.sub_themes || [];
       const totalWeeks = calculateThemeWeeks(th.start_date, th.end_date, subThemes.length);
       const subThemeIdsSet = new Set(subThemes.map((st) => st.sub_theme_id.toString()));
-      const themeScheduledActs = classScheduledActs.filter((sa) => subThemeIdsSet.has(sa.sub_theme_id.toString()));
+      const themeScheduledActs = classScheduledActs.filter((sa) =>
+        subThemeIdsSet.has(sa.sub_theme_id.toString()),
+      );
       const totalScheduledSlots = themeScheduledActs.length;
 
       const scheduledWeekIndices = new Set();
@@ -4311,7 +4562,8 @@ class PlanningService {
       if (scheduledWeeks === 0 && totalScheduledSlots > 0) {
         let subThemeScheduledCount = 0;
         subThemes.forEach((st) => {
-          if ((scheduledBySubTheme.get(st.sub_theme_id.toString()) || 0) > 0) subThemeScheduledCount++;
+          if ((scheduledBySubTheme.get(st.sub_theme_id.toString()) || 0) > 0)
+            subThemeScheduledCount++;
         });
         scheduledWeeks = Math.min(totalWeeks, subThemeScheduledCount);
       }
@@ -4351,7 +4603,8 @@ class PlanningService {
         }
       });
 
-      const isMinActivitiesPerDayMet = invalidDays.length === 0 && !hasSunday && totalScheduledSlots > 0;
+      const isMinActivitiesPerDayMet =
+        invalidDays.length === 0 && !hasSunday && totalScheduledSlots > 0;
 
       const missingItems = [];
       if (totalGoals === 0) missingItems.push('Chưa phân bổ mục tiêu giáo dục');
@@ -4363,7 +4616,7 @@ class PlanningService {
       }
       if (invalidDays.length > 0) {
         missingItems.push(
-          `Chưa đạt tối thiểu 3 HĐGD/ngày: ${invalidDays.slice(0, 3).join(', ')}${invalidDays.length > 3 ? '...' : ''}`
+          `Chưa đạt tối thiểu 3 HĐGD/ngày: ${invalidDays.slice(0, 3).join(', ')}${invalidDays.length > 3 ? '...' : ''}`,
         );
       }
 

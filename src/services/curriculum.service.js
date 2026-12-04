@@ -26,7 +26,8 @@ const isUuid = (val) => typeof val === 'string' && UUID_REGEX.test(val.trim());
 
 function parseDateUtc(dateStr) {
   if (!dateStr) return null;
-  const str = typeof dateStr === 'string' ? dateStr.slice(0, 10) : dateStr.toISOString().slice(0, 10);
+  const str =
+    typeof dateStr === 'string' ? dateStr.slice(0, 10) : dateStr.toISOString().slice(0, 10);
   const parts = str.split('-').map(Number);
   if (parts.length !== 3 || parts.some(isNaN)) return null;
   return new Date(Date.UTC(parts[0], parts[1] - 1, parts[2]));
@@ -65,7 +66,8 @@ class CurriculumService {
       id: sy.school_year_id.toString(),
       name: sy.name.replace('Năm học ', ''),
       fullName: sy.name,
-      status: sy.status === 'ACTIVE' ? 'ACTIVE' : sy.status === 'COMPLETED' ? 'COMPLETED' : 'UPCOMING',
+      status:
+        sy.status === 'ACTIVE' ? 'ACTIVE' : sy.status === 'COMPLETED' ? 'COMPLETED' : 'UPCOMING',
     }));
 
     const targetYear = (query.year || query.schoolYear || '').replace('–', '-').trim();
@@ -81,50 +83,74 @@ class CurriculumService {
     // 3. Generate age groups data from real DB records
     const groups = AGE_GROUPS.map((g) => {
       let yearCards = schoolYears.map((sy) => {
-        const yearName = sy.name.replace('Năm học ', '');
+        let yearId = '2026-2027';
+        let yearName = '2026–2027';
+        const match = (sy.name || '').match(/(\d{4})\s*[-–]\s*(\d{4})/);
+        if (match) {
+          yearId = `${match[1]}-${match[2]}`;
+          yearName = `${match[1]}–${match[2]}`;
+        } else if (sy.start_date) {
+          const y = new Date(sy.start_date).getFullYear();
+          if (!isNaN(y)) {
+            yearId = `${y}-${y + 1}`;
+            yearName = `${y}–${y + 1}`;
+          }
+        } else if (sy.name) {
+          yearName = sy.name.replace(/^n[aãăâ]m\s*h[oọ]c\s*/i, '').trim();
+          yearId = yearName.replace('–', '-').replace(/\s+/g, '');
+        }
+
         const matchingThemes = allThemes.filter(
-          (t) => t.school_year_id === sy.school_year_id && t.age_group === g.dbKey
+          (t) =>
+            ((t.school_year_id &&
+              sy.school_year_id &&
+              String(t.school_year_id) === String(sy.school_year_id)) ||
+              (!t.school_year_id && schoolYears.length === 1)) &&
+            t.age_group === g.dbKey,
         );
-        const totalSubThemes = matchingThemes.reduce((acc, t) => acc + (t.sub_themes?.length || 0), 0);
+        const totalSubThemes = matchingThemes.reduce(
+          (acc, t) => acc + (t.sub_themes?.length || 0),
+          0,
+        );
         const isDraft = matchingThemes.some((t) => t.status === 'DRAFT');
 
         return {
-          id: `${g.key}-${yearName.replace('–', '-')}`,
+          id: `${g.key}-${yearId}`,
           yearName,
-          yearId: yearName.replace('–', '-'),
+          yearId,
           schoolYearId: sy.school_year_id.toString(),
           ageGroup: g.key,
           ageGroupLabel: g.label,
           themeCount: matchingThemes.length,
           subThemeCount: totalSubThemes,
           status: matchingThemes.length === 0 ? 'DRAFT' : isDraft ? 'DRAFT' : 'ACTIVE',
-          statusLabel: matchingThemes.length === 0 ? 'Chưa thiết lập' : isDraft ? 'Bản nháp' : 'Hoạt động',
+          statusLabel:
+            matchingThemes.length === 0 ? 'Chưa thiết lập' : isDraft ? 'Bản nháp' : 'Hoạt động',
           statusBadge: matchingThemes.length === 0 ? 'neutral' : isDraft ? 'warning' : 'primary',
           updatedAt: matchingThemes.length > 0 ? 'Đã đồng bộ' : 'Chưa có dữ liệu',
         };
       });
 
-      if (targetYear) {
-        const filtered = yearCards.filter((c) => c.yearId === targetYear || c.yearName.replace('–', '-') === targetYear);
+      if (targetYear || query.schoolYearId) {
+        const cleanTarget = targetYear ? targetYear.replace(/\s+/g, '').replace('–', '-') : '';
+        const targetParts = cleanTarget.match(/\d{4}/g);
+        const targetId = query.schoolYearId ? String(query.schoolYearId) : null;
+
+        const filtered = yearCards.filter((c) => {
+          if (targetId && c.schoolYearId === targetId) return true;
+          if (cleanTarget) {
+            return (
+              c.yearId === cleanTarget ||
+              c.yearId.replace('–', '-') === cleanTarget ||
+              c.yearName.replace(/\s+/g, '').replace('–', '-') === cleanTarget ||
+              (targetParts && targetParts.length > 0 && c.yearId.includes(targetParts[0]))
+            );
+          }
+          return false;
+        });
+
         if (filtered.length > 0) {
           yearCards = filtered;
-        } else {
-          const displayYear = targetYear.replace('-', '–');
-          yearCards = [
-            {
-              id: `${g.key}-${targetYear}`,
-              yearName: displayYear,
-              yearId: targetYear,
-              ageGroup: g.key,
-              ageGroupLabel: g.label,
-              themeCount: 0,
-              subThemeCount: 0,
-              status: 'DRAFT',
-              statusLabel: 'Chưa thiết lập',
-              statusBadge: 'neutral',
-              updatedAt: 'Chưa có dữ liệu',
-            },
-          ];
         }
       }
 
@@ -145,14 +171,17 @@ class CurriculumService {
         key: g.key,
         label: g.label,
         total: count,
-        breakdown: [
-          `${card?.yearName || '2026–2027'}: ${count} chủ đề`,
-        ],
+        breakdown: [`${card?.yearName || '2026–2027'}: ${count} chủ đề`],
       };
     });
 
     const recentActivities = [
-      { id: 'act1', type: 'SYNC', text: 'Đồng bộ khung kế hoạch năm học 2026–2027', time: 'Hôm nay' },
+      {
+        id: 'act1',
+        type: 'SYNC',
+        text: 'Đồng bộ khung kế hoạch năm học 2026–2027',
+        time: 'Hôm nay',
+      },
       { id: 'act2', type: 'UPDATE', text: 'Cập nhật phân bổ mục tiêu và chủ đề', time: 'Hôm nay' },
     ];
 
@@ -259,7 +288,9 @@ class CurriculumService {
         name: t.name,
         startDate: t.start_date.toISOString().slice(0, 10),
         endDate: t.end_date.toISOString().slice(0, 10),
-        submissionDeadline: t.submission_deadline ? t.submission_deadline.toISOString().slice(0, 10) : null,
+        submissionDeadline: t.submission_deadline
+          ? t.submission_deadline.toISOString().slice(0, 10)
+          : null,
         allowLateSubmit: t.allow_late_submit ?? true,
         weeks: t.sub_themes.length,
         status: t.status,
@@ -281,8 +312,12 @@ class CurriculumService {
         info: {
           year: normalizedYear,
           schoolYearId: schoolYearId?.toString() || '1',
-          startDate: schoolYear?.start_date ? schoolYear.start_date.toISOString().slice(0, 10) : '2026-09-05',
-          endDate: schoolYear?.end_date ? schoolYear.end_date.toISOString().slice(0, 10) : '2027-05-31',
+          startDate: schoolYear?.start_date
+            ? schoolYear.start_date.toISOString().slice(0, 10)
+            : '2026-09-05',
+          endDate: schoolYear?.end_date
+            ? schoolYear.end_date.toISOString().slice(0, 10)
+            : '2027-05-31',
           ageGroup: ageGroupInfo.key,
           ageGroupLabel: ageGroupInfo.label,
           status: draftCount > 0 ? 'DRAFT' : 'PUBLISHED',
@@ -290,6 +325,7 @@ class CurriculumService {
           updatedAt: '13/10/2026',
           schoolYearStatus: schoolYear?.status || 'ACTIVE',
           isSchoolYearEnded: schoolYear?.status === 'COMPLETED' || schoolYear?.status === 'ENDED',
+          isUsed: await this.isThemeSetUsed(schoolYearId, ageGroupInfo.dbKey),
         },
         themes: mappedThemes,
         holidays: mappedHolidays,
@@ -306,8 +342,12 @@ class CurriculumService {
       info: {
         year: normalizedYear,
         schoolYearId: schoolYearId?.toString() || '1',
-        startDate: schoolYear?.start_date ? schoolYear.start_date.toISOString().slice(0, 10) : '2026-09-05',
-        endDate: schoolYear?.end_date ? schoolYear.end_date.toISOString().slice(0, 10) : '2027-05-31',
+        startDate: schoolYear?.start_date
+          ? schoolYear.start_date.toISOString().slice(0, 10)
+          : '2026-09-05',
+        endDate: schoolYear?.end_date
+          ? schoolYear.end_date.toISOString().slice(0, 10)
+          : '2027-05-31',
         ageGroup: ageGroupInfo.key,
         ageGroupLabel: ageGroupInfo.label,
         status: 'DRAFT',
@@ -315,6 +355,7 @@ class CurriculumService {
         updatedAt: 'Chưa có dữ liệu',
         schoolYearStatus: schoolYear?.status || 'ACTIVE',
         isSchoolYearEnded: schoolYear?.status === 'COMPLETED' || schoolYear?.status === 'ENDED',
+        isUsed: false,
       },
       themes: [],
       holidays: mappedHolidays,
@@ -330,6 +371,49 @@ class CurriculumService {
   /**
    * Update publish status of a theme set in PostgreSQL
    */
+  async isThemeSetUsed(schoolYearId, dbAgeGroup) {
+    if (!schoolYearId) return false;
+    const [planCount, contentAllocCount] = await Promise.all([
+      prisma.classThemePlan.count({
+        where: {
+          theme: { school_year_id: schoolYearId, age_group: dbAgeGroup, deleted_at: null },
+        },
+      }),
+      prisma.classThemeContent.count({
+        where: {
+          theme: { school_year_id: schoolYearId, age_group: dbAgeGroup, deleted_at: null },
+        },
+      }),
+    ]);
+    return planCount > 0 || contentAllocCount > 0;
+  }
+
+  async isGoalBankUsed(schoolYearId, dbAgeGroup) {
+    if (!schoolYearId) return false;
+    const [classContentCount, dailyAssessCount, activityCount] = await Promise.all([
+      prisma.classThemeContent.count({
+        where: {
+          content: {
+            goal: { school_year_id: schoolYearId, age_group: dbAgeGroup, deleted_at: null },
+          },
+        },
+      }),
+      prisma.dailyAssessment.count({
+        where: {
+          goal: { school_year_id: schoolYearId, age_group: dbAgeGroup, deleted_at: null },
+        },
+      }),
+      prisma.educationalActivity.count({
+        where: {
+          content: {
+            goal: { school_year_id: schoolYearId, age_group: dbAgeGroup, deleted_at: null },
+          },
+        },
+      }),
+    ]);
+    return classContentCount > 0 || dailyAssessCount > 0 || activityCount > 0;
+  }
+
   async updateThemeSetStatus({ year = '2026–2027', ageGroup = 'nhatre', status = 'DRAFT' }) {
     const ageGroupInfo = AGE_GROUPS.find((g) => g.key === ageGroup) || AGE_GROUPS[0];
     const schoolYear = await this.resolveSchoolYear(year);
@@ -369,13 +453,17 @@ class CurriculumService {
       const firstThemeStart = dbThemes[0].start_date.toISOString().slice(0, 10);
       const lastThemeEnd = dbThemes[dbThemes.length - 1].end_date.toISOString().slice(0, 10);
 
-      const startDiffDays = Math.round((new Date(firstThemeStart) - new Date(syStart)) / (1000 * 60 * 60 * 24));
+      const startDiffDays = Math.round(
+        (new Date(firstThemeStart) - new Date(syStart)) / (1000 * 60 * 60 * 24),
+      );
       if (startDiffDays > 7 || startDiffDays < -7) {
         throw new BadRequest(
           `Kế hoạch chủ đề chưa bao quát trọn năm học: Chủ đề đầu tiên bắt đầu ngày ${firstThemeStart}, trong khi năm học bắt đầu ngày ${syStart}.`,
         );
       }
-      const endDiffDays = Math.round((new Date(syEnd) - new Date(lastThemeEnd)) / (1000 * 60 * 60 * 24));
+      const endDiffDays = Math.round(
+        (new Date(syEnd) - new Date(lastThemeEnd)) / (1000 * 60 * 60 * 24),
+      );
       if (endDiffDays > 7 || endDiffDays < -7) {
         throw new BadRequest(
           `Kế hoạch chủ đề chưa bao quát trọn năm học: Chủ đề cuối cùng kết thúc ngày ${lastThemeEnd}, trong khi năm học kết thúc ngày ${syEnd}.`,
@@ -419,13 +507,19 @@ class CurriculumService {
         const tEnd = t.end_date.toISOString().slice(0, 10);
         const tDiffDays = Math.round((new Date(tEnd) - new Date(tStart)) / 86400000) + 1;
         if (tDiffDays < 14) {
-          throw new BadRequest(`Chủ đề "${t.name}": Thời lượng (${tDiffDays} ngày) tối thiểu là 2 tuần (14 ngày).`);
+          throw new BadRequest(
+            `Chủ đề "${t.name}": Thời lượng (${tDiffDays} ngày) tối thiểu là 2 tuần (14 ngày).`,
+          );
         }
         if (tDiffDays > 42) {
-          throw new BadRequest(`Chủ đề "${t.name}": Thời lượng (${tDiffDays} ngày) tối đa là 6 tuần (42 ngày).`);
+          throw new BadRequest(
+            `Chủ đề "${t.name}": Thời lượng (${tDiffDays} ngày) tối đa là 6 tuần (42 ngày).`,
+          );
         }
         if (tDiffDays % 7 !== 0) {
-          throw new BadRequest(`Chủ đề "${t.name}": Thời lượng (${tDiffDays} ngày) phải chia hết cho 7 ngày.`);
+          throw new BadRequest(
+            `Chủ đề "${t.name}": Thời lượng (${tDiffDays} ngày) phải chia hết cho 7 ngày.`,
+          );
         }
         if (!isMonday(t.start_date)) {
           throw new BadRequest(`Chủ đề "${t.name}": Ngày bắt đầu (${tStart}) phải là Thứ Hai.`);
@@ -452,17 +546,25 @@ class CurriculumService {
           const stS = st.start_date.toISOString().slice(0, 10);
           const stE = st.end_date.toISOString().slice(0, 10);
           if (!isMonday(st.start_date)) {
-            throw new BadRequest(`Chủ đề nhánh "${st.name}": Ngày bắt đầu (${stS}) phải là Thứ Hai.`);
+            throw new BadRequest(
+              `Chủ đề nhánh "${st.name}": Ngày bắt đầu (${stS}) phải là Thứ Hai.`,
+            );
           }
           if (!isSunday(st.end_date)) {
-            throw new BadRequest(`Chủ đề nhánh "${st.name}": Ngày kết thúc (${stE}) phải là Chủ Nhật.`);
+            throw new BadRequest(
+              `Chủ đề nhánh "${st.name}": Ngày kết thúc (${stE}) phải là Chủ Nhật.`,
+            );
           }
           const stDiffDays = Math.round((new Date(stE) - new Date(stS)) / 86400000) + 1;
           if (stDiffDays % 7 !== 0) {
-            throw new BadRequest(`Chủ đề nhánh "${st.name}": Thời lượng (${stDiffDays} ngày) phải chia hết cho 7 ngày.`);
+            throw new BadRequest(
+              `Chủ đề nhánh "${st.name}": Thời lượng (${stDiffDays} ngày) phải chia hết cho 7 ngày.`,
+            );
           }
           if (stDiffDays > 35) {
-            throw new BadRequest(`Chủ đề nhánh "${st.name}": Thời lượng (${stDiffDays} ngày) không được vượt quá 5 tuần (35 ngày).`);
+            throw new BadRequest(
+              `Chủ đề nhánh "${st.name}": Thời lượng (${stDiffDays} ngày) không được vượt quá 5 tuần (35 ngày).`,
+            );
           }
         }
 
@@ -476,6 +578,15 @@ class CurriculumService {
             );
           }
         }
+      }
+    }
+
+    if (String(status).toUpperCase() !== 'PUBLISHED') {
+      const used = await this.isThemeSetUsed(schoolYearId, ageGroupInfo.dbKey);
+      if (used) {
+        throw new BadRequest(
+          'Bộ chủ đề đã được lớp sử dụng để lập kế hoạch trong năm học này, không thể gỡ công bố.',
+        );
       }
     }
 
@@ -524,7 +635,13 @@ class CurriculumService {
   /**
    * Update themes detail and subThemes of a theme set
    */
-  async updateThemeSetDetail({ year = '2026–2027', ageGroup = 'nhatre', themes = [], theme, note }) {
+  async updateThemeSetDetail({
+    year = '2026–2027',
+    ageGroup = 'nhatre',
+    themes = [],
+    theme,
+    note,
+  }) {
     const ageGroupInfo = AGE_GROUPS.find((g) => g.key === ageGroup) || AGE_GROUPS[0];
     const normalizedYear = (year || '2026–2027').replace('-', '–');
     const schoolYear = await this.resolveSchoolYear(year);
@@ -532,8 +649,12 @@ class CurriculumService {
       throw new BadRequest('Năm học đã kết thúc. Không thể chỉnh sửa kế hoạch chủ đề.');
     }
     const schoolYearId = schoolYear?.school_year_id || 1n;
-    const syStart = schoolYear?.start_date ? schoolYear.start_date.toISOString().slice(0, 10) : '2026-09-01';
-    const syEnd = schoolYear?.end_date ? schoolYear.end_date.toISOString().slice(0, 10) : '2027-05-31';
+    const syStart = schoolYear?.start_date
+      ? schoolYear.start_date.toISOString().slice(0, 10)
+      : '2026-09-01';
+    const syEnd = schoolYear?.end_date
+      ? schoolYear.end_date.toISOString().slice(0, 10)
+      : '2027-05-31';
 
     // 1. Fetch themes and associated school year in a single DB query using Relation Filter
     const dbThemes = await prisma.curriculumTheme.findMany({
@@ -557,7 +678,8 @@ class CurriculumService {
       targetThemes = [...themes];
     } else if (theme) {
       const matchIdx = dbThemes.findIndex(
-        (t) => t.theme_id.toString() === theme.id?.toString() || t.public_id === theme.id?.toString(),
+        (t) =>
+          t.theme_id.toString() === theme.id?.toString() || t.public_id === theme.id?.toString(),
       );
       if (matchIdx !== -1) {
         targetThemes = dbThemes.map((t, idx) => {
@@ -571,18 +693,22 @@ class CurriculumService {
                 theme.submissionDeadline !== undefined
                   ? theme.submissionDeadline
                   : t.submission_deadline
-                  ? t.submission_deadline.toISOString().slice(0, 10)
-                  : null,
+                    ? t.submission_deadline.toISOString().slice(0, 10)
+                    : null,
               allowLateSubmit:
-                theme.allowLateSubmit !== undefined ? theme.allowLateSubmit : t.allow_late_submit ?? true,
+                theme.allowLateSubmit !== undefined
+                  ? theme.allowLateSubmit
+                  : (t.allow_late_submit ?? true),
               status: theme.status || t.status,
               note: theme.note || t.description || '',
-              subThemes: theme.subThemes || t.sub_themes.map((st) => ({
-                id: st.sub_theme_id.toString(),
-                name: st.name,
-                startDate: st.start_date.toISOString().slice(0, 10),
-                endDate: st.end_date.toISOString().slice(0, 10),
-              })),
+              subThemes:
+                theme.subThemes ||
+                t.sub_themes.map((st) => ({
+                  id: st.sub_theme_id.toString(),
+                  name: st.name,
+                  startDate: st.start_date.toISOString().slice(0, 10),
+                  endDate: st.end_date.toISOString().slice(0, 10),
+                })),
             };
           }
           return {
@@ -590,7 +716,9 @@ class CurriculumService {
             name: t.name,
             startDate: t.start_date.toISOString().slice(0, 10),
             endDate: t.end_date.toISOString().slice(0, 10),
-            submissionDeadline: t.submission_deadline ? t.submission_deadline.toISOString().slice(0, 10) : null,
+            submissionDeadline: t.submission_deadline
+              ? t.submission_deadline.toISOString().slice(0, 10)
+              : null,
             allowLateSubmit: t.allow_late_submit ?? true,
             status: t.status,
             note: t.description || '',
@@ -709,7 +837,9 @@ class CurriculumService {
           if (!stName) continue;
           const lowerSub = stName.toLowerCase();
           if (seenSubNames.has(lowerSub)) {
-            throw new BadRequest('Tên chủ đề nhánh đã tồn tại trong chủ đề này. Vui lòng nhập tên khác.');
+            throw new BadRequest(
+              'Tên chủ đề nhánh đã tồn tại trong chủ đề này. Vui lòng nhập tên khác.',
+            );
           }
           seenSubNames.add(lowerSub);
         }
@@ -737,7 +867,9 @@ class CurriculumService {
             throw new BadRequest(`Chủ đề "${tName}": Nhánh thứ ${k + 1} chưa có tên.`);
           }
           if (!st.startDate || !st.endDate) {
-            throw new BadRequest(`Chủ đề nhánh "${stName}" chưa có đầy đủ ngày bắt đầu và kết thúc.`);
+            throw new BadRequest(
+              `Chủ đề nhánh "${stName}" chưa có đầy đủ ngày bắt đầu và kết thúc.`,
+            );
           }
           if (st.startDate > st.endDate) {
             throw new BadRequest(
@@ -800,7 +932,7 @@ class CurriculumService {
           const match = dbThemes.find(
             (d) => d.theme_id.toString() === String(t.id) || d.public_id === String(t.id),
           );
-          return match ? match.theme_id : (/^\d+$/.test(String(t.id)) ? BigInt(t.id) : null);
+          return match ? match.theme_id : /^\d+$/.test(String(t.id)) ? BigInt(t.id) : null;
         })
         .filter(Boolean);
 
@@ -874,7 +1006,7 @@ class CurriculumService {
             const match = existingSubThemes.find(
               (d) => d.sub_theme_id.toString() === String(s.id) || d.public_id === String(s.id),
             );
-            return match ? match.sub_theme_id : (/^\d+$/.test(String(s.id)) ? BigInt(s.id) : null);
+            return match ? match.sub_theme_id : /^\d+$/.test(String(s.id)) ? BigInt(s.id) : null;
           })
           .filter(Boolean);
 
@@ -949,16 +1081,38 @@ class CurriculumService {
 
     const groups = AGE_GROUPS.map((g) => {
       let cards = schoolYears.map((sy) => {
-        const yearName = sy.name.replace('Năm học ', '');
+        let yearId = '2026-2027';
+        let yearName = '2026–2027';
+        const match = (sy.name || '').match(/(\d{4})\s*[-–]\s*(\d{4})/);
+        if (match) {
+          yearId = `${match[1]}-${match[2]}`;
+          yearName = `${match[1]}–${match[2]}`;
+        } else if (sy.start_date) {
+          const y = new Date(sy.start_date).getFullYear();
+          if (!isNaN(y)) {
+            yearId = `${y}-${y + 1}`;
+            yearName = `${y}–${y + 1}`;
+          }
+        } else if (sy.name) {
+          yearName = sy.name.replace(/^n[aãăâ]m\s*h[oọ]c\s*/i, '').trim();
+          yearId = yearName.replace('–', '-').replace(/\s+/g, '');
+        }
+
         const matchingGoals = allGoals.filter(
-          (goal) => goal.school_year_id === sy.school_year_id && goal.age_group === g.dbKey
+          (goal) =>
+            ((goal.school_year_id &&
+              sy.school_year_id &&
+              String(goal.school_year_id) === String(sy.school_year_id)) ||
+              (!goal.school_year_id && schoolYears.length === 1)) &&
+            goal.age_group === g.dbKey,
         );
         const uniqueDomains = new Set(matchingGoals.map((goal) => goal.domain)).size;
 
         const hasGoals = matchingGoals.length > 0;
-        const allGoalsHaveContent = hasGoals && matchingGoals.every((goal) => (goal.contents || []).length > 0);
+        const allGoalsHaveContent =
+          hasGoals && matchingGoals.every((goal) => (goal.contents || []).length > 0);
         const allGoalsApproved = hasGoals && matchingGoals.every((goal) => goal.is_approved);
-        const isPublished = hasGoals && allGoalsHaveContent && allGoalsApproved;
+        const isPublished = hasGoals && allGoalsApproved;
 
         let status = 'DRAFT';
         let statusLabel = 'Chưa thiết lập';
@@ -973,9 +1127,9 @@ class CurriculumService {
         }
 
         return {
-          id: `gb-${g.key}-${yearName.replace('–', '-')}`,
+          id: `gb-${g.key}-${yearId}`,
           yearName,
-          yearId: yearName.replace('–', '-'),
+          yearId,
           schoolYearId: sy.school_year_id.toString(),
           ageGroup: g.key,
           ageGroupLabel: g.label,
@@ -987,26 +1141,26 @@ class CurriculumService {
         };
       });
 
-      if (targetYear) {
-        const filtered = cards.filter((c) => c.yearId === targetYear || c.yearName.replace('–', '-') === targetYear);
+      if (targetYear || query.schoolYearId) {
+        const cleanTarget = targetYear ? targetYear.replace(/\s+/g, '').replace('–', '-') : '';
+        const targetParts = cleanTarget.match(/\d{4}/g);
+        const targetId = query.schoolYearId ? String(query.schoolYearId) : null;
+
+        const filtered = cards.filter((c) => {
+          if (targetId && c.schoolYearId === targetId) return true;
+          if (cleanTarget) {
+            return (
+              c.yearId === cleanTarget ||
+              c.yearId.replace('–', '-') === cleanTarget ||
+              c.yearName.replace(/\s+/g, '').replace('–', '-') === cleanTarget ||
+              (targetParts && targetParts.length > 0 && c.yearId.includes(targetParts[0]))
+            );
+          }
+          return false;
+        });
+
         if (filtered.length > 0) {
           cards = filtered;
-        } else {
-          const displayYear = targetYear.replace('-', '–');
-          cards = [
-            {
-              id: `gb-${g.key}-${targetYear}`,
-              yearName: displayYear,
-              yearId: targetYear,
-              ageGroup: g.key,
-              ageGroupLabel: g.label,
-              goalCount: 0,
-              domainCount: 0,
-              status: 'DRAFT',
-              statusLabel: 'Chưa thiết lập',
-              updatedAt: 'Chưa có dữ liệu',
-            },
-          ];
         }
       }
 
@@ -1025,9 +1179,7 @@ class CurriculumService {
         key: g.key,
         label: g.label,
         total: count,
-        breakdown: [
-          `${card?.yearName || '2026–2027'}: ${count} mục tiêu`,
-        ],
+        breakdown: [`${card?.yearName || '2026–2027'}: ${count} mục tiêu`],
       };
     });
 
@@ -1066,11 +1218,46 @@ class CurriculumService {
 
     if (dbGoals && dbGoals.length > 0) {
       const domainMap = {
-        PHYSICAL: { id: 'g1', code: '1.', title: 'Phát triển thể chất', domain: 'PHYSICAL', domainLabel: 'Thể chất', children: [] },
-        COGNITIVE: { id: 'g2', code: '2.', title: 'Phát triển nhận thức', domain: 'COGNITIVE', domainLabel: 'Nhận thức', children: [] },
-        LANGUAGE: { id: 'g3', code: '3.', title: 'Phát triển ngôn ngữ', domain: 'LANGUAGE', domainLabel: 'Ngôn ngữ', children: [] },
-        SOCIO_EMOTIONAL: { id: 'g4', code: '4.', title: 'Phát triển tình cảm - KNXH', domain: 'SOCIO_EMOTIONAL', domainLabel: 'Tình cảm - KNXH', children: [] },
-        AESTHETIC: { id: 'g5', code: '5.', title: 'Phát triển thẩm mỹ', domain: 'AESTHETIC', domainLabel: 'Thẩm mỹ', children: [] },
+        PHYSICAL: {
+          id: 'g1',
+          code: '1.',
+          title: 'Phát triển thể chất',
+          domain: 'PHYSICAL',
+          domainLabel: 'Thể chất',
+          children: [],
+        },
+        COGNITIVE: {
+          id: 'g2',
+          code: '2.',
+          title: 'Phát triển nhận thức',
+          domain: 'COGNITIVE',
+          domainLabel: 'Nhận thức',
+          children: [],
+        },
+        LANGUAGE: {
+          id: 'g3',
+          code: '3.',
+          title: 'Phát triển ngôn ngữ',
+          domain: 'LANGUAGE',
+          domainLabel: 'Ngôn ngữ',
+          children: [],
+        },
+        SOCIO_EMOTIONAL: {
+          id: 'g4',
+          code: '4.',
+          title: 'Phát triển tình cảm - KNXH',
+          domain: 'SOCIO_EMOTIONAL',
+          domainLabel: 'Tình cảm - KNXH',
+          children: [],
+        },
+        AESTHETIC: {
+          id: 'g5',
+          code: '5.',
+          title: 'Phát triển thẩm mỹ',
+          domain: 'AESTHETIC',
+          domainLabel: 'Thẩm mỹ',
+          children: [],
+        },
       };
 
       dbGoals.forEach((g) => {
@@ -1105,12 +1292,17 @@ class CurriculumService {
           ageGroup: ageGroupInfo.key,
           ageGroupLabel: ageGroupInfo.label,
           status: isBankPublished ? 'PUBLISHED' : 'DRAFT',
-          statusLabel: isBankPublished ? 'Đã công bố' : (dbGoals.length > 0 ? 'Bản nháp' : 'Chưa có dữ liệu'),
+          statusLabel: isBankPublished
+            ? 'Đã công bố'
+            : dbGoals.length > 0
+              ? 'Bản nháp'
+              : 'Chưa có dữ liệu',
           totalGoals: dbGoals.length,
           domainCount: activeDomains.length,
           updatedAt: '13/10/2026',
           isSchoolYearEnded: schoolYear?.status === 'COMPLETED' || schoolYear?.status === 'ENDED',
           schoolYearStatus: schoolYear?.status || 'ACTIVE',
+          isUsed: await this.isGoalBankUsed(schoolYearId, ageGroupInfo.dbKey),
         },
         tree: activeDomains,
       };
@@ -1140,7 +1332,9 @@ class CurriculumService {
     const schoolYearId = schoolYear?.school_year_id;
 
     if (schoolYear?.status === 'COMPLETED' || schoolYear?.status === 'ENDED') {
-      throw new BadRequest('Năm học đã kết thúc. Không thể thay đổi trạng thái ngân hàng mục tiêu.');
+      throw new BadRequest(
+        'Năm học đã kết thúc. Không thể thay đổi trạng thái ngân hàng mục tiêu.',
+      );
     }
 
     if (String(status).toUpperCase() === 'PUBLISHED') {
@@ -1163,7 +1357,7 @@ class CurriculumService {
       const emptyGoals = goalsInFramework.filter((g) => !g.contents || g.contents.length === 0);
       if (emptyGoals.length > 0) {
         throw new BadRequest(
-          'Không thể xuất bản khung giáo dục vì một hoặc nhiều mục tiêu giáo dục chưa có nội dung giáo dục.'
+          'Không thể xuất bản khung giáo dục vì một hoặc nhiều mục tiêu giáo dục chưa có nội dung giáo dục.',
         );
       }
 
@@ -1205,6 +1399,13 @@ class CurriculumService {
         }
       })();
     } else {
+      const used = await this.isGoalBankUsed(schoolYearId, ageGroupInfo.dbKey);
+      if (used) {
+        throw new BadRequest(
+          'Ngân hàng mục tiêu đã được sử dụng trong kế hoạch hoặc đánh giá của khối, không thể gỡ công bố.',
+        );
+      }
+
       // Unpublish: set is_approved to false (DRAFT)
       await prisma.educationalGoal.updateMany({
         where: {
@@ -1232,7 +1433,9 @@ class CurriculumService {
     const schoolYearId = schoolYear?.school_year_id;
 
     let gId = null;
-    const isUuid = typeof goalId === 'string' && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(goalId);
+    const isUuid =
+      typeof goalId === 'string' &&
+      /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(goalId);
     if (goalId && !isNaN(Number(goalId)) && !isUuid) {
       gId = BigInt(goalId);
     }
@@ -1391,7 +1594,9 @@ class CurriculumService {
       if (!rawTitle) continue;
       const normalized = normalizeContentTitle(rawTitle);
       if (seenTitles.has(normalized)) {
-        throw new BadRequest('Nội dung giáo dục này đã tồn tại trong khung giáo dục. Vui lòng nhập nội dung khác.');
+        throw new BadRequest(
+          'Nội dung giáo dục này đã tồn tại trong khung giáo dục. Vui lòng nhập nội dung khác.',
+        );
       }
       seenTitles.add(normalized);
     }
@@ -1433,7 +1638,9 @@ class CurriculumService {
       });
 
       if (duplicateInFramework) {
-        throw new BadRequest('Nội dung giáo dục này đã tồn tại trong khung giáo dục. Vui lòng nhập nội dung khác.');
+        throw new BadRequest(
+          'Nội dung giáo dục này đã tồn tại trong khung giáo dục. Vui lòng nhập nội dung khác.',
+        );
       }
     }
 
@@ -1494,7 +1701,10 @@ class CurriculumService {
     return {
       success: true,
       goalId,
-      contents: updated.map((c) => ({ id: c.public_id || c.content_id.toString(), title: c.title })),
+      contents: updated.map((c) => ({
+        id: c.public_id || c.content_id.toString(),
+        title: c.title,
+      })),
       updatedAt: new Date().toLocaleDateString('vi-VN'),
     };
   }
@@ -1526,7 +1736,9 @@ class CurriculumService {
     });
 
     if (duplicateGoal) {
-      throw new BadRequest('Mục tiêu đã tồn tại trong ngân hàng mục tiêu. Vui lòng kiểm tra hoặc nhập nội dung khác.');
+      throw new BadRequest(
+        'Mục tiêu đã tồn tại trong ngân hàng mục tiêu. Vui lòng kiểm tra hoặc nhập nội dung khác.',
+      );
     }
 
     let goalCode = '';
@@ -1621,7 +1833,9 @@ class CurriculumService {
 
     if (targetGoal) {
       const schoolYear = targetGoal.school_year_id
-        ? await prisma.schoolYear.findUnique({ where: { school_year_id: targetGoal.school_year_id } })
+        ? await prisma.schoolYear.findUnique({
+            where: { school_year_id: targetGoal.school_year_id },
+          })
         : await this.resolveSchoolYear(year);
       if (schoolYear?.status === 'COMPLETED' || schoolYear?.status === 'ENDED') {
         throw new BadRequest('Năm học đã kết thúc. Không thể chỉnh sửa mục tiêu giáo dục.');
@@ -1645,12 +1859,15 @@ class CurriculumService {
         });
 
         if (duplicateGoal) {
-          throw new BadRequest('Mục tiêu đã tồn tại trong ngân hàng mục tiêu. Vui lòng kiểm tra hoặc nhập nội dung khác.');
+          throw new BadRequest(
+            'Mục tiêu đã tồn tại trong ngân hàng mục tiêu. Vui lòng kiểm tra hoặc nhập nội dung khác.',
+          );
         }
 
         updateData.title = goalTitle;
       }
-      if (data.indicatorCode !== undefined) updateData.indicator_code = data.indicatorCode?.trim() || null;
+      if (data.indicatorCode !== undefined)
+        updateData.indicator_code = data.indicatorCode?.trim() || null;
       if (data.domain) updateData.domain = data.domain;
 
       await prisma.educationalGoal.update({
@@ -1701,7 +1918,9 @@ class CurriculumService {
 
     if (targetGoal) {
       const schoolYear = targetGoal.school_year_id
-        ? await prisma.schoolYear.findUnique({ where: { school_year_id: targetGoal.school_year_id } })
+        ? await prisma.schoolYear.findUnique({
+            where: { school_year_id: targetGoal.school_year_id },
+          })
         : await this.resolveSchoolYear(year);
       if (schoolYear?.status === 'COMPLETED' || schoolYear?.status === 'ENDED') {
         throw new BadRequest('Năm học đã kết thúc. Không thể xóa mục tiêu giáo dục.');
@@ -1748,10 +1967,30 @@ class CurriculumService {
     };
 
     const sheetConfigs = [
-      { key: 'nhatre', dbKey: 'NHA_TRE', sheetName: 'Khối Nhà Trẻ (12-36T)', title: 'KHUNG MỤC TIÊU GIÁO DỤC - KHỐI NHÀ TRẺ (12-36 THÁNG)' },
-      { key: 'mam', dbKey: 'MAM', sheetName: 'Khối Mầm (3-4T)', title: 'KHUNG MỤC TIÊU GIÁO DỤC - KHỐI LỚP MẦM (3-4 TUỔI)' },
-      { key: 'choi', dbKey: 'CHOI', sheetName: 'Khối Chồi (4-5T)', title: 'KHUNG MỤC TIÊU GIÁO DỤC - KHỐI LỚP CHỒI (4-5 TUỔI)' },
-      { key: 'la', dbKey: 'LA', sheetName: 'Khối Lá (5-6T)', title: 'KHUNG MỤC TIÊU GIÁO DỤC - KHỐI LỚP LÁ (5-6 TUỔI)' },
+      {
+        key: 'nhatre',
+        dbKey: 'NHA_TRE',
+        sheetName: 'Khối Nhà Trẻ (12-36T)',
+        title: 'KHUNG MỤC TIÊU GIÁO DỤC - KHỐI NHÀ TRẺ (12-36 THÁNG)',
+      },
+      {
+        key: 'mam',
+        dbKey: 'MAM',
+        sheetName: 'Khối Mầm (3-4T)',
+        title: 'KHUNG MỤC TIÊU GIÁO DỤC - KHỐI LỚP MẦM (3-4 TUỔI)',
+      },
+      {
+        key: 'choi',
+        dbKey: 'CHOI',
+        sheetName: 'Khối Chồi (4-5T)',
+        title: 'KHUNG MỤC TIÊU GIÁO DỤC - KHỐI LỚP CHỒI (4-5 TUỔI)',
+      },
+      {
+        key: 'la',
+        dbKey: 'LA',
+        sheetName: 'Khối Lá (5-6T)',
+        title: 'KHUNG MỤC TIÊU GIÁO DỤC - KHỐI LỚP LÁ (5-6 TUỔI)',
+      },
     ];
 
     for (const cfg of sheetConfigs) {
@@ -1796,9 +2035,9 @@ class CurriculumService {
       applyHeaderStyles(headerRow);
 
       goals.forEach((g, idx) => {
-        const contentsText = (g.contents || [])
-          .map((c, i) => `${i + 1}. ${c.title}`)
-          .join('\n') || 'Đang cập nhật nội dung';
+        const contentsText =
+          (g.contents || []).map((c, i) => `${i + 1}. ${c.title}`).join('\n') ||
+          'Đang cập nhật nội dung';
 
         const row = worksheet.addRow([
           idx + 1,
@@ -1819,7 +2058,12 @@ class CurriculumService {
         row.getCell(7).alignment = { horizontal: 'center', vertical: 'top' };
 
         if (g.is_approved) {
-          row.getCell(7).font = { name: 'Segoe UI', size: 10, bold: true, color: { argb: 'FF15803D' } };
+          row.getCell(7).font = {
+            name: 'Segoe UI',
+            size: 10,
+            bold: true,
+            color: { argb: 'FF15803D' },
+          };
         }
       });
 

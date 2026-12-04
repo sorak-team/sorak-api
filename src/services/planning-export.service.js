@@ -176,9 +176,10 @@ export class PlanningExportService {
       });
     }
 
-    const ageKeys = ageGroup && AGE_GROUP_LABELS[ageGroup.toLowerCase()]
-      ? [ageGroup.toLowerCase()]
-      : ['nhatre', 'mam', 'choi', 'la'];
+    const ageKeys =
+      ageGroup && AGE_GROUP_LABELS[ageGroup.toLowerCase()]
+        ? [ageGroup.toLowerCase()]
+        : ['nhatre', 'mam', 'choi', 'la'];
 
     const firstKey = ageKeys[0];
     const firstSheetName = SHEET_NAMES[firstKey] || 'Kế hoạch chủ đề';
@@ -189,17 +190,29 @@ export class PlanningExportService {
     for (const key of ageKeys) {
       const dbCodes = AGE_GROUP_DB_MAP[key] || [key.toUpperCase()];
       const sheetName = SHEET_NAMES[key] || key;
-      
-      const sheet = isFirstSheet 
+
+      const sheet = isFirstSheet
         ? worksheet
         : workbook.addWorksheet(sheetName, {
             views: [{ showGridLines: true }],
-            pageSetup: { paperSize: 9, orientation: 'landscape', fitToPage: true, fitToWidth: 1, fitToHeight: 0 },
+            pageSetup: {
+              paperSize: 9,
+              orientation: 'landscape',
+              fitToPage: true,
+              fitToWidth: 1,
+              fitToHeight: 0,
+            },
           });
-      
+
       if (isFirstSheet) {
         sheet.name = sheetName;
-        sheet.pageSetup = { paperSize: 9, orientation: 'landscape', fitToPage: true, fitToWidth: 1, fitToHeight: 0 };
+        sheet.pageSetup = {
+          paperSize: 9,
+          orientation: 'landscape',
+          fitToPage: true,
+          fitToWidth: 1,
+          fitToHeight: 0,
+        };
         isFirstSheet = false;
       }
 
@@ -296,13 +309,13 @@ export class PlanningExportService {
       }
 
       autoFitColumns(sheet, {
-        1: 8,   // STT
-        2: 28,  // Chủ đề lớn
-        3: 35,  // Chủ đề nhánh
-        4: 12,  // Số tuần
-        5: 14,  // Thứ tự tuần
-        6: 30,  // Dự kiến thời gian
-        7: 25,  // Ghi chú
+        1: 8, // STT
+        2: 28, // Chủ đề lớn
+        3: 35, // Chủ đề nhánh
+        4: 12, // Số tuần
+        5: 14, // Thứ tự tuần
+        6: 30, // Dự kiến thời gian
+        7: 25, // Ghi chú
       });
     }
 
@@ -310,9 +323,10 @@ export class PlanningExportService {
   }
 
   async exportThemePlanPrintHtml({ schoolYearId, ageGroup }) {
-    const ageKeys = ageGroup && AGE_GROUP_LABELS[ageGroup.toLowerCase()]
-      ? [ageGroup.toLowerCase()]
-      : ['nhatre', 'mam', 'choi', 'la'];
+    const ageKeys =
+      ageGroup && AGE_GROUP_LABELS[ageGroup.toLowerCase()]
+        ? [ageGroup.toLowerCase()]
+        : ['nhatre', 'mam', 'choi', 'la'];
 
     const sections = [];
 
@@ -491,7 +505,9 @@ export class PlanningExportService {
 <body>
   <button onclick="window.print()" class="btn-print">In Kế hoạch (A4)</button>
   
-  ${sections.map((sec) => `
+  ${sections
+    .map(
+      (sec) => `
     <div class="sheet">
       <table class="header-table">
         <tr>
@@ -551,7 +567,9 @@ export class PlanningExportService {
         </tr>
       </table>
     </div>
-  `).join('')}
+  `,
+    )
+    .join('')}
 </body>
 </html>`;
   }
@@ -566,7 +584,11 @@ export class PlanningExportService {
     if (!targetClass) throw new NotFound('Không tìm thấy thông tin lớp học.');
 
     // Tìm theme an toàn qua helper
-    const theme = await this._resolveTheme(themeId, targetClass.age_group, targetClass.school_year_id);
+    const theme = await this._resolveTheme(
+      themeId,
+      targetClass.age_group,
+      targetClass.school_year_id,
+    );
 
     // Lấy hoạt động theo chủ đề
     const activities = await prisma.subThemeActivity.findMany({
@@ -587,7 +609,8 @@ export class PlanningExportService {
       orderBy: [{ scheduled_date: 'asc' }, { order_index: 'asc' }],
     });
 
-    const teacherName = targetClass.teacher_classes?.[0]?.teacher?.full_name || 'Giáo viên phụ trách';
+    const teacherName =
+      targetClass.teacher_classes?.[0]?.teacher?.full_name || 'Giáo viên phụ trách';
     const startDateStr = theme?.start_date ? formatDateVn(theme.start_date) : '07/09/2026';
     const endDateStr = theme?.end_date ? formatDateVn(theme.end_date) : '02/10/2026';
 
@@ -606,7 +629,7 @@ export class PlanningExportService {
     const slotData = slotKeys.map((slot) => {
       const matched = activities.filter((a) => a.routine_slot === slot);
       const title = ROUTINE_SLOT_LABELS[slot] || slot;
-      
+
       let descriptionHtml = '';
       let objectivesHtml = '';
       let preparationHtml = '';
@@ -615,48 +638,66 @@ export class PlanningExportService {
 
       if (matched.length > 0) {
         descriptionHtml = matched.map((m) => `<p>• ${m.activity?.title || ''}</p>`).join('');
-        objectivesHtml = matched
-          .map((m) => m.activity?.objective)
-          .filter(Boolean)
-          .map((o) => `<p>${o}</p>`)
-          .join('') || '<p>Trẻ thực hiện tốt nội dung hoạt động theo lứa tuổi.</p>';
-        preparationHtml = matched
-          .map((m) => m.activity?.preparation)
-          .filter(Boolean)
-          .map((p) => `<p>${p}</p>`)
-          .join('') || '<p>Đồ dùng dạy học, tranh ảnh, đồ chơi tại các góc an toàn.</p>';
-        executionHtml = matched
-          .map((m) => m.activity?.procedure)
-          .filter(Boolean)
-          .map((p) => `<p>${p}</p>`)
-          .join('') || '<p>1. Khởi động tạo hứng thú &mdash; 2. Trọng động tổ chức hoạt động &mdash; 3. Nhận xét, kết thúc.</p>';
+        objectivesHtml =
+          matched
+            .map((m) => m.activity?.objective)
+            .filter(Boolean)
+            .map((o) => `<p>${o}</p>`)
+            .join('') || '<p>Trẻ thực hiện tốt nội dung hoạt động theo lứa tuổi.</p>';
+        preparationHtml =
+          matched
+            .map((m) => m.activity?.preparation)
+            .filter(Boolean)
+            .map((p) => `<p>${p}</p>`)
+            .join('') || '<p>Đồ dùng dạy học, tranh ảnh, đồ chơi tại các góc an toàn.</p>';
+        executionHtml =
+          matched
+            .map((m) => m.activity?.procedure)
+            .filter(Boolean)
+            .map((p) => `<p>${p}</p>`)
+            .join('') ||
+          '<p>1. Khởi động tạo hứng thú &mdash; 2. Trọng động tổ chức hoạt động &mdash; 3. Nhận xét, kết thúc.</p>';
         goalsHtml = matched
           .map((m) => m.activity?.content?.goal?.goal_code)
           .filter(Boolean)
-          .map((g) => `<span style="display:inline-block; margin:2px 4px; padding:2px 6px; background:#e2e8f0; font-weight:bold; font-size:10pt;">${g}</span>`)
+          .map(
+            (g) =>
+              `<span style="display:inline-block; margin:2px 4px; padding:2px 6px; background:#e2e8f0; font-weight:bold; font-size:10pt;">${g}</span>`,
+          )
           .join('');
       } else {
         // Mẫu chuẩn sư phạm nếu chưa xếp chi tiết
         if (slot === 'ARRIVAL_PLAY') {
-          descriptionHtml = '<p>Cô đón trẻ vào lớp, hướng dẫn trẻ cất đồ dùng cá nhân, điểm danh, trò chuyện về chủ đề.</p>';
-          objectivesHtml = '<p>Trẻ biết chào cô, chào bố mẹ, cất đồ dùng đúng nơi quy định, vui vẻ vào lớp.</p>';
+          descriptionHtml =
+            '<p>Cô đón trẻ vào lớp, hướng dẫn trẻ cất đồ dùng cá nhân, điểm danh, trò chuyện về chủ đề.</p>';
+          objectivesHtml =
+            '<p>Trẻ biết chào cô, chào bố mẹ, cất đồ dùng đúng nơi quy định, vui vẻ vào lớp.</p>';
           preparationHtml = '<p>Phòng học thoáng mát, sạch sẽ, đồ chơi an toàn.</p>';
-          executionHtml = '<p>Cô niềm nở đón trẻ, nhắc trẻ cất ba lô, dép đúng nơi. Cho trẻ tự chọn góc chơi nhẹ nhàng.</p>';
+          executionHtml =
+            '<p>Cô niềm nở đón trẻ, nhắc trẻ cất ba lô, dép đúng nơi. Cho trẻ tự chọn góc chơi nhẹ nhàng.</p>';
           goalsHtml = '<span style="font-weight:bold; color:#1e40af;">(MT 01, MT 02)</span>';
         } else if (slot === 'MORNING_EXERCISE') {
-          descriptionHtml = '<p>Tập bài thể dục sáng theo nhạc chủ đề: Hô hấp, Tay, Bụng - lườn, Chân, Bật nhảy.</p>';
-          objectivesHtml = '<p>Trẻ tập đúng động tác cùng cô, phát triển thể lực và tính kỷ luật.</p>';
+          descriptionHtml =
+            '<p>Tập bài thể dục sáng theo nhạc chủ đề: Hô hấp, Tay, Bụng - lườn, Chân, Bật nhảy.</p>';
+          objectivesHtml =
+            '<p>Trẻ tập đúng động tác cùng cô, phát triển thể lực và tính kỷ luật.</p>';
           preparationHtml = '<p>Sân bãi sạch sẽ, thoáng mát, âm nhạc loa đài sẵn sàng.</p>';
-          executionHtml = '<p>1. Khởi động đi vòng tròn &mdash; 2. Trọng động tập bài thể dục theo nhịp &mdash; 3. Hồi tĩnh đi nhẹ nhàng.</p>';
+          executionHtml =
+            '<p>1. Khởi động đi vòng tròn &mdash; 2. Trọng động tập bài thể dục theo nhịp &mdash; 3. Hồi tĩnh đi nhẹ nhàng.</p>';
           goalsHtml = '<span style="font-weight:bold; color:#1e40af;">(MT 03, MT 04)</span>';
         } else if (slot === 'DIRECTED_STUDY') {
-          descriptionHtml = '<p>Hoạt động học có chủ đích theo các lĩnh vực: Khám phá khoa học, Làm quen toán, Âm nhạc, Tạo hình, Văn học.</p>';
-          objectivesHtml = '<p>Trẻ tiếp thu kiến thức trọng tâm của đề tài, tích cực phát biểu, rèn luyện kỹ năng nhận thức.</p>';
-          preparationHtml = '<p>Giáo án điện tử, tranh ảnh trực quan, học liệu tạo hình cho trẻ.</p>';
-          executionHtml = '<p>1. Ổn định gây hứng thú &mdash; 2. Nội dung chính: Cung cấp kiến thức & cho trẻ trải nghiệm &mdash; 3. Củng cố, đánh giá.</p>';
+          descriptionHtml =
+            '<p>Hoạt động học có chủ đích theo các lĩnh vực: Khám phá khoa học, Làm quen toán, Âm nhạc, Tạo hình, Văn học.</p>';
+          objectivesHtml =
+            '<p>Trẻ tiếp thu kiến thức trọng tâm của đề tài, tích cực phát biểu, rèn luyện kỹ năng nhận thức.</p>';
+          preparationHtml =
+            '<p>Giáo án điện tử, tranh ảnh trực quan, học liệu tạo hình cho trẻ.</p>';
+          executionHtml =
+            '<p>1. Ổn định gây hứng thú &mdash; 2. Nội dung chính: Cung cấp kiến thức & cho trẻ trải nghiệm &mdash; 3. Củng cố, đánh giá.</p>';
           goalsHtml = '<span style="font-weight:bold; color:#1e40af;">(MT 12, MT 15)</span>';
         } else {
-          descriptionHtml = '<p>Tổ chức các hoạt động rèn luyện nền nếp, kỹ năng sống và vui chơi sinh hoạt.</p>';
+          descriptionHtml =
+            '<p>Tổ chức các hoạt động rèn luyện nền nếp, kỹ năng sống và vui chơi sinh hoạt.</p>';
           objectivesHtml = '<p>Trẻ biết phối hợp cùng bạn, giữ gìn vệ sinh và an toàn.</p>';
           preparationHtml = '<p>Đồ dùng, đồ chơi phù hợp hoạt động.</p>';
           executionHtml = '<p>Cô hướng dẫn, quan sát, động viên và trợ giúp trẻ kịp thời.</p>';
@@ -825,9 +866,14 @@ export class PlanningExportService {
     if (!targetClass) throw new NotFound('Không tìm thấy thông tin lớp học.');
 
     // Tìm theme an toàn qua helper
-    const targetTheme = await this._resolveTheme(themeId, targetClass.age_group, targetClass.school_year_id);
+    const targetTheme = await this._resolveTheme(
+      themeId,
+      targetClass.age_group,
+      targetClass.school_year_id,
+    );
 
-    const teacherName = targetClass.teacher_classes?.[0]?.teacher?.full_name || 'Giáo viên phụ trách';
+    const teacherName =
+      targetClass.teacher_classes?.[0]?.teacher?.full_name || 'Giáo viên phụ trách';
     const schoolYearName = targetClass.school_year?.name || '2026-2027';
 
     // 1. Lấy tất cả chủ đề của khối lớp trong năm học kèm các chủ đề nhánh
@@ -859,11 +905,7 @@ export class PlanningExportService {
         },
         sub_theme: true,
       },
-      orderBy: [
-        { scheduled_date: 'asc' },
-        { routine_slot: 'asc' },
-        { order_index: 'asc' },
-      ],
+      orderBy: [{ scheduled_date: 'asc' }, { routine_slot: 'asc' }, { order_index: 'asc' }],
     });
 
     // Map hoạt động theo sub_theme_id
@@ -932,24 +974,17 @@ export class PlanningExportService {
       const statusStr = actCount > 0 ? 'Đã lập kế hoạch' : 'Chưa phân bổ';
 
       const row = sheetOverview.getRow(curRowOverview++);
-      row.values = [
-        idx + 1,
-        t.name,
-        timeStr,
-        subThemes.length,
-        actCount,
-        statusStr,
-      ];
+      row.values = [idx + 1, t.name, timeStr, subThemes.length, actCount, statusStr];
     });
 
     applyZebraAndBorders(sheetOverview, startRowOverview + 1);
     sheetOverview.columns = [
-      { width: 8 },   // STT
-      { width: 38 },  // Tên chủ đề
-      { width: 26 },  // Thời gian
-      { width: 16 },  // Số nhánh
-      { width: 18 },  // Số HĐ
-      { width: 22 },  // Trạng thái
+      { width: 8 }, // STT
+      { width: 38 }, // Tên chủ đề
+      { width: 26 }, // Thời gian
+      { width: 16 }, // Số nhánh
+      { width: 18 }, // Số HĐ
+      { width: 22 }, // Trạng thái
     ];
 
     // =========================================================================
@@ -977,7 +1012,13 @@ export class PlanningExportService {
 
       const sheetTheme = workbook.addWorksheet(sheetTitle, {
         views: [{ showGridLines: true }],
-        pageSetup: { paperSize: 9, orientation: 'landscape', fitToPage: true, fitToWidth: 1, fitToHeight: 0 },
+        pageSetup: {
+          paperSize: 9,
+          orientation: 'landscape',
+          fitToPage: true,
+          fitToWidth: 1,
+          fitToHeight: 0,
+        },
       });
 
       const startDateStr = theme.start_date ? formatDateVn(theme.start_date) : '';
@@ -1029,7 +1070,8 @@ export class PlanningExportService {
               const content = act?.content;
               const goal = content?.goal;
               const domainLabel = DOMAIN_LABELS[goal?.domain] || goal?.domain || 'Chung';
-              const rawSlotLabel = ROUTINE_SLOT_LABELS[actItem.routine_slot] || actItem.routine_slot || '';
+              const rawSlotLabel =
+                ROUTINE_SLOT_LABELS[actItem.routine_slot] || actItem.routine_slot || '';
               const dayLabel = DAY_LABELS[actItem.day_of_week] || '';
               const dateStr = actItem.scheduled_date ? formatDateVn(actItem.scheduled_date) : '';
               const timeDetail = [dayLabel, dateStr].filter(Boolean).join(' - ');
@@ -1045,13 +1087,7 @@ export class PlanningExportService {
               const activityCell = `${act?.title || 'Hoạt động giáo dục'}${objPart}`;
 
               const row = sheetTheme.getRow(curRow++);
-              row.values = [
-                stt++,
-                subThemeLabel,
-                slotLabel,
-                contentCell,
-                activityCell,
-              ];
+              row.values = [stt++, subThemeLabel, slotLabel, contentCell, activityCell];
             }
           } else {
             // Chưa có lịch chi tiết, fallback phân bổ nội dung từ classThemeContent
@@ -1062,7 +1098,7 @@ export class PlanningExportService {
                 const goal = content?.goal;
                 const domainLabel = DOMAIN_LABELS[goal?.domain] || goal?.domain || 'Chung';
                 const bankActs = (content?.activities || []).filter(
-                  (ba) => !ba.theme_id || ba.theme_id.toString() === theme.theme_id.toString()
+                  (ba) => !ba.theme_id || ba.theme_id.toString() === theme.theme_id.toString(),
                 );
 
                 const goalCodePart = goal?.goal_code ? `[${goal.goal_code}] ` : '';
@@ -1076,13 +1112,7 @@ export class PlanningExportService {
                     const activityCell = `${ba.title || 'Hoạt động giáo dục'}${objPart}`;
 
                     const row = sheetTheme.getRow(curRow++);
-                    row.values = [
-                      stt++,
-                      subThemeLabel,
-                      slotLabel,
-                      contentCell,
-                      activityCell,
-                    ];
+                    row.values = [stt++, subThemeLabel, slotLabel, contentCell, activityCell];
                   }
                 } else {
                   const row = sheetTheme.getRow(curRow++);
@@ -1111,11 +1141,11 @@ export class PlanningExportService {
 
       applyZebraAndBorders(sheetTheme, startRowTheme + 1);
       sheetTheme.columns = [
-        { width: 7 },   // STT
-        { width: 30 },  // Nhánh chủ đề (Tuần)
-        { width: 22 },  // Chế độ sinh hoạt
-        { width: 44 },  // Mục tiêu & Nội dung GD
-        { width: 50 },  // Hoạt động GD & Kết quả mong đợi
+        { width: 7 }, // STT
+        { width: 30 }, // Nhánh chủ đề (Tuần)
+        { width: 22 }, // Chế độ sinh hoạt
+        { width: 44 }, // Mục tiêu & Nội dung GD
+        { width: 50 }, // Hoạt động GD & Kết quả mong đợi
       ];
 
       sheetTheme.eachRow((row, rowNumber) => {
@@ -1208,25 +1238,40 @@ export class PlanningExportService {
 
     const rowsHtml = slots.map((slot) => {
       // Đối với Đón trẻ, Thể dục sáng, Chơi góc: Nếu giống nhau cả tuần thì colspan 5
-      if (['ARRIVAL_PLAY', 'MORNING_EXERCISE', 'CORNER_PLAY', 'OUTDOOR_PLAY', 'EAT_SLEEP', 'RETURN_CHILD'].includes(slot.key)) {
+      if (
+        [
+          'ARRIVAL_PLAY',
+          'MORNING_EXERCISE',
+          'CORNER_PLAY',
+          'OUTDOOR_PLAY',
+          'EAT_SLEEP',
+          'RETURN_CHILD',
+        ].includes(slot.key)
+      ) {
         const anyAct = activities.find((a) => a.routine_slot === slot.key);
         let content = anyAct?.activity?.title || '';
         let goalCode = anyAct?.activity?.content?.goal?.goal_code || '';
 
         if (!content) {
           if (slot.key === 'ARRIVAL_PLAY') {
-            content = 'Cô đón trẻ mở phòng thông thoáng, mở nhạc chủ đề, cùng trò chuyện về chủ đề trường mầm non. Điểm danh, nhắc trẻ chào cô chào bố mẹ.';
+            content =
+              'Cô đón trẻ mở phòng thông thoáng, mở nhạc chủ đề, cùng trò chuyện về chủ đề trường mầm non. Điểm danh, nhắc trẻ chào cô chào bố mẹ.';
           } else if (slot.key === 'MORNING_EXERCISE') {
-            content = 'Thể dục sáng theo nhạc: Hô hấp (2x8), Tay đưa lên cao (2x8), Lưng bụng lườn (2x8), Bật chân (2x8 nhịp).';
+            content =
+              'Thể dục sáng theo nhạc: Hô hấp (2x8), Tay đưa lên cao (2x8), Lưng bụng lườn (2x8), Bật chân (2x8 nhịp).';
             goalCode = 'MT 02, MT 01';
           } else if (slot.key === 'CORNER_PLAY') {
-            content = 'Góc phân vai: Bác sĩ, Gia đình, Bán hàng. Góc xây dựng: Xây trường mầm non. Góc nghệ thuật: Vẽ hoa, nặn quả.';
+            content =
+              'Góc phân vai: Bác sĩ, Gia đình, Bán hàng. Góc xây dựng: Xây trường mầm non. Góc nghệ thuật: Vẽ hoa, nặn quả.';
           } else if (slot.key === 'OUTDOOR_PLAY') {
-            content = 'Quan sát thời tiết, chăm sóc vườn hoa sân trường. Trò chơi vận động: Kéo co, Mèo đuổi chuột.';
+            content =
+              'Quan sát thời tiết, chăm sóc vườn hoa sân trường. Trò chơi vận động: Kéo co, Mèo đuổi chuột.';
           } else if (slot.key === 'EAT_SLEEP') {
-            content = 'Rèn thói quen rửa tay bằng xà phòng trước khi ăn, xúc cơm gọn gàng, ngủ đúng giờ, dậy xếp chăn gối.';
+            content =
+              'Rèn thói quen rửa tay bằng xà phòng trước khi ăn, xúc cơm gọn gàng, ngủ đúng giờ, dậy xếp chăn gối.';
           } else if (slot.key === 'RETURN_CHILD') {
-            content = 'Vệ sinh cho trẻ, cho trẻ chơi tự do, trao đổi tình hình trong ngày với phụ huynh khi đón trẻ.';
+            content =
+              'Vệ sinh cho trẻ, cho trẻ chơi tự do, trao đổi tình hình trong ngày với phụ huynh khi đón trẻ.';
           }
         }
 
@@ -1257,11 +1302,21 @@ export class PlanningExportService {
         // Fallback mẫu theo chuẩn mẫu BGD
         let defaultText = '';
         if (slot.key === 'DIRECTED_STUDY') {
-          if (day === 'MONDAY') defaultText = '<strong>Âm nhạc:</strong> Dạy hát "Vui đến trường", Vỗ tay theo phách <br><span style="color:#b91c1c;">(MT 135)</span>';
-          else if (day === 'TUESDAY') defaultText = '<strong>Thể dục:</strong> Đi khụy gối, Bò dích dắc qua chướng ngại vật <br><span style="color:#b91c1c;">(MT 12)</span>';
-          else if (day === 'WEDNESDAY') defaultText = '<strong>Khám phá:</strong> Trò chuyện về trường mầm non và các bạn <br><span style="color:#b91c1c;">(MT 65)</span>';
-          else if (day === 'THURSDAY') defaultText = '<strong>Tạo hình:</strong> Vẽ và tô màu bức tranh trường của bé <br><span style="color:#b91c1c;">(MT 120)</span>';
-          else defaultText = '<strong>Làm quen toán:</strong> Đếm đến 5, nhận biết nhóm có 5 đối tượng <br><span style="color:#b91c1c;">(MT 40)</span>';
+          if (day === 'MONDAY')
+            defaultText =
+              '<strong>Âm nhạc:</strong> Dạy hát "Vui đến trường", Vỗ tay theo phách <br><span style="color:#b91c1c;">(MT 135)</span>';
+          else if (day === 'TUESDAY')
+            defaultText =
+              '<strong>Thể dục:</strong> Đi khụy gối, Bò dích dắc qua chướng ngại vật <br><span style="color:#b91c1c;">(MT 12)</span>';
+          else if (day === 'WEDNESDAY')
+            defaultText =
+              '<strong>Khám phá:</strong> Trò chuyện về trường mầm non và các bạn <br><span style="color:#b91c1c;">(MT 65)</span>';
+          else if (day === 'THURSDAY')
+            defaultText =
+              '<strong>Tạo hình:</strong> Vẽ và tô màu bức tranh trường của bé <br><span style="color:#b91c1c;">(MT 120)</span>';
+          else
+            defaultText =
+              '<strong>Làm quen toán:</strong> Đếm đến 5, nhận biết nhóm có 5 đối tượng <br><span style="color:#b91c1c;">(MT 40)</span>';
         } else {
           defaultText = 'Ôn luyện kỹ năng, làm quen bài hát mới, biểu diễn văn nghệ cuối tuần.';
         }
@@ -1425,7 +1480,8 @@ export class PlanningExportService {
     const startStr = formatDateVn(weekMonday);
     const endStr = formatDateVn(weekFriday);
     const schoolYearName = targetClass.school_year?.name || '2026-2027';
-    const teacherName = targetClass.teacher_classes?.[0]?.teacher?.full_name || 'Giáo viên phụ trách';
+    const teacherName =
+      targetClass.teacher_classes?.[0]?.teacher?.full_name || 'Giáo viên phụ trách';
 
     // 1. Truy vấn hoạt động trong tuần của lớp từ PostgreSQL
     const activities = await prisma.subThemeActivity.findMany({
@@ -1448,11 +1504,7 @@ export class PlanningExportService {
           include: { theme: true },
         },
       },
-      orderBy: [
-        { scheduled_date: 'asc' },
-        { routine_slot: 'asc' },
-        { order_index: 'asc' },
-      ],
+      orderBy: [{ scheduled_date: 'asc' }, { routine_slot: 'asc' }, { order_index: 'asc' }],
     });
 
     const themeName = activities?.[0]?.sub_theme?.theme?.name || 'Kế hoạch giáo dục';
@@ -1502,10 +1554,7 @@ export class PlanningExportService {
     });
 
     const headerRow1 = sheet1.getRow(startRow1);
-    headerRow1.values = [
-      'Chế độ sinh hoạt',
-      ...daysList.map((d) => `${d.label}\n(${d.dateStr})`),
-    ];
+    headerRow1.values = ['Chế độ sinh hoạt', ...daysList.map((d) => `${d.label}\n(${d.dateStr})`)];
     applyHeaderStyles(headerRow1);
 
     let curRow1 = startRow1 + 1;
@@ -1515,7 +1564,8 @@ export class PlanningExportService {
 
       daysList.forEach((day) => {
         const matched = activities.filter((a) => {
-          const slotMatch = a.routine_slot === slot.key || (slot.altKey && a.routine_slot === slot.altKey);
+          const slotMatch =
+            a.routine_slot === slot.key || (slot.altKey && a.routine_slot === slot.altKey);
           const dayMatch = a.day_of_week === day.key;
           return slotMatch && dayMatch;
         });
@@ -1524,7 +1574,9 @@ export class PlanningExportService {
           const cellText = matched
             .map((m) => {
               const act = m.activity;
-              const goalCode = act?.content?.goal?.goal_code ? ` (${act.content.goal.goal_code})` : '';
+              const goalCode = act?.content?.goal?.goal_code
+                ? ` (${act.content.goal.goal_code})`
+                : '';
               return `• ${act?.title || 'Hoạt động giáo dục'}${goalCode}`;
             })
             .join('\n');
@@ -1540,12 +1592,12 @@ export class PlanningExportService {
 
     applyZebraAndBorders(sheet1, startRow1 + 1);
     sheet1.columns = [
-      { width: 22 },  // Chế độ sinh hoạt
-      { width: 28 },  // Thứ 2
-      { width: 28 },  // Thứ 3
-      { width: 28 },  // Thứ 4
-      { width: 28 },  // Thứ 5
-      { width: 28 },  // Thứ 6
+      { width: 22 }, // Chế độ sinh hoạt
+      { width: 28 }, // Thứ 2
+      { width: 28 }, // Thứ 3
+      { width: 28 }, // Thứ 4
+      { width: 28 }, // Thứ 5
+      { width: 28 }, // Thứ 6
     ];
 
     sheet1.eachRow((row, rowNumber) => {
@@ -1560,7 +1612,13 @@ export class PlanningExportService {
     // =========================================================================
     const sheet2 = workbook.addWorksheet('Chi tiết hoạt động', {
       views: [{ showGridLines: true }],
-      pageSetup: { paperSize: 9, orientation: 'landscape', fitToPage: true, fitToWidth: 1, fitToHeight: 0 },
+      pageSetup: {
+        paperSize: 9,
+        orientation: 'landscape',
+        fitToPage: true,
+        fitToWidth: 1,
+        fitToHeight: 0,
+      },
     });
 
     const startRow2 = addSchoolHeaderBanner(sheet2, {
@@ -1604,7 +1662,8 @@ export class PlanningExportService {
         const content = act?.content;
         const goal = content?.goal;
         const domainLabel = DOMAIN_LABELS[goal?.domain] || goal?.domain || '';
-        const rawSlotLabel = ROUTINE_SLOT_LABELS[actItem.routine_slot] || actItem.routine_slot || '';
+        const rawSlotLabel =
+          ROUTINE_SLOT_LABELS[actItem.routine_slot] || actItem.routine_slot || '';
         const dayLabel = DAY_LABELS[actItem.day_of_week] || '';
         const dateStr = actItem.scheduled_date ? formatDateVn(actItem.scheduled_date) : '';
         const timeCell = [dayLabel, dateStr].filter(Boolean).join('\n');
@@ -1642,14 +1701,14 @@ export class PlanningExportService {
 
     applyZebraAndBorders(sheet2, startRow2 + 1);
     sheet2.columns = [
-      { width: 7 },   // STT
-      { width: 18 },  // Thứ / Ngày
-      { width: 20 },  // Chế độ sinh hoạt
-      { width: 38 },  // Hoạt động & Mục tiêu GD
-      { width: 38 },  // Mục đích yêu cầu
-      { width: 35 },  // Chuẩn bị
-      { width: 45 },  // Cách tiến hành
-      { width: 32 },  // Tiêu chí đánh giá
+      { width: 7 }, // STT
+      { width: 18 }, // Thứ / Ngày
+      { width: 20 }, // Chế độ sinh hoạt
+      { width: 38 }, // Hoạt động & Mục tiêu GD
+      { width: 38 }, // Mục đích yêu cầu
+      { width: 35 }, // Chuẩn bị
+      { width: 45 }, // Cách tiến hành
+      { width: 32 }, // Tiêu chí đánh giá
     ];
 
     sheet2.eachRow((row, rowNumber) => {
