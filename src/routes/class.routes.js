@@ -264,4 +264,3 @@ router.get('/:id/export/roster', authMiddleware, asyncHandler(exportClassRosterE
 router.get('/:id/export/roster/print', authMiddleware, asyncHandler(exportClassRosterPrintHtml));
 
 export default router;
-

@@ -81,11 +81,7 @@ router.post(
 );
 
 // Calendar Import & Export Excel endpoints
-router.get(
-  '/:id/calendar/export/excel',
-  authMiddleware,
-  asyncHandler(exportCalendarExcel),
-);
+router.get('/:id/calendar/export/excel', authMiddleware, asyncHandler(exportCalendarExcel));
 router.post(
   '/:id/calendar/preview',
   authMiddleware,

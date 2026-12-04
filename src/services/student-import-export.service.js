@@ -83,24 +83,88 @@ export class StudentImportExportService {
     ];
 
     const instructions = [
-      { column: 'Mã học sinh', rule: 'Tùy chọn. Nếu để trống hệ thống sẽ tự sinh tự động theo định dạng HS{Năm}{STT} (ví dụ HS26001).', required: false },
-      { column: 'Họ và tên', rule: 'Bắt buộc. Tên đầy đủ tiếng Việt có dấu của học sinh.', required: true },
-      { column: 'Ngày sinh', rule: 'Bắt buộc. Định dạng ngày/tháng/năm (dd/mm/yyyy). Trẻ mầm non từ 1 đến 6 tuổi.', required: true },
+      {
+        column: 'Mã học sinh',
+        rule: 'Tùy chọn. Nếu để trống hệ thống sẽ tự sinh tự động theo định dạng HS{Năm}{STT} (ví dụ HS26001).',
+        required: false,
+      },
+      {
+        column: 'Họ và tên',
+        rule: 'Bắt buộc. Tên đầy đủ tiếng Việt có dấu của học sinh.',
+        required: true,
+      },
+      {
+        column: 'Ngày sinh',
+        rule: 'Bắt buộc. Định dạng ngày/tháng/năm (dd/mm/yyyy). Trẻ mầm non từ 1 đến 6 tuổi.',
+        required: true,
+      },
       { column: 'Giới tính', rule: 'Bắt buộc. Chỉ điền "Nam" hoặc "Nữ".', required: true },
-      { column: 'Dân tộc', rule: 'Tùy chọn. Nếu để trống hệ thống mặc định là "Kinh".', required: false },
+      {
+        column: 'Dân tộc',
+        rule: 'Tùy chọn. Nếu để trống hệ thống mặc định là "Kinh".',
+        required: false,
+      },
       { column: 'Nơi sinh', rule: 'Tùy chọn. Tỉnh/Thành phố nơi sinh của bé.', required: false },
-      { column: 'Địa chỉ thường trú', rule: 'Tùy chọn. Địa chỉ gia đình học sinh cư trú.', required: false },
-      { column: 'Tên lớp nhập học', rule: 'Tùy chọn. Phải khớp chính xác với tên lớp đang hoạt động trong trường (ví dụ: Mầm 1, Chồi 2).', required: false },
-      { column: 'Ngày nhập học', rule: 'Tùy chọn. Định dạng dd/mm/yyyy. Nếu để trống lấy ngày hiện tại.', required: false },
-      { column: 'Họ tên Phụ huynh 1', rule: 'Bắt buộc. Tên cha, mẹ hoặc người giám hộ chính.', required: true },
-      { column: 'Quan hệ PH 1', rule: 'Bắt buộc. Điền "Bố", "Mẹ" hoặc "Người giám hộ".', required: true },
-      { column: 'Số ĐT Phụ huynh 1', rule: 'Bắt buộc. Số điện thoại di động 10 số (bắt đầu bằng 0). Dùng để liên hệ và tạo tài khoản PH.', required: true },
-      { column: 'Số CCCD Phụ huynh 1', rule: 'Tùy chọn. 12 chữ số căn cước công dân.', required: false },
-      { column: 'Họ tên Phụ huynh 2', rule: 'Tùy chọn. Tên mẹ hoặc người giám hộ thứ hai.', required: false },
-      { column: 'Quan hệ PH 2', rule: 'Tùy chọn. Điền "Mẹ", "Bố" hoặc quan hệ gia đình.', required: false },
-      { column: 'Số ĐT Phụ huynh 2', rule: 'Tùy chọn. Số ĐT di động của phụ huynh 2 nếu có.', required: false },
-      { column: 'Số CCCD Phụ huynh 2', rule: 'Tùy chọn. 12 chữ số căn cước công dân của PH 2.', required: false },
-      { column: 'Ghi chú dị ứng/sức khỏe', rule: 'Tùy chọn. Ghi rõ dị ứng thực phẩm, thuốc hoặc bệnh lý nền để nhà bếp/GV lưu ý.', required: false },
+      {
+        column: 'Địa chỉ thường trú',
+        rule: 'Tùy chọn. Địa chỉ gia đình học sinh cư trú.',
+        required: false,
+      },
+      {
+        column: 'Tên lớp nhập học',
+        rule: 'Tùy chọn. Phải khớp chính xác với tên lớp đang hoạt động trong trường (ví dụ: Mầm 1, Chồi 2).',
+        required: false,
+      },
+      {
+        column: 'Ngày nhập học',
+        rule: 'Tùy chọn. Định dạng dd/mm/yyyy. Nếu để trống lấy ngày hiện tại.',
+        required: false,
+      },
+      {
+        column: 'Họ tên Phụ huynh 1',
+        rule: 'Bắt buộc. Tên cha, mẹ hoặc người giám hộ chính.',
+        required: true,
+      },
+      {
+        column: 'Quan hệ PH 1',
+        rule: 'Bắt buộc. Điền "Bố", "Mẹ" hoặc "Người giám hộ".',
+        required: true,
+      },
+      {
+        column: 'Số ĐT Phụ huynh 1',
+        rule: 'Bắt buộc. Số điện thoại di động 10 số (bắt đầu bằng 0). Dùng để liên hệ và tạo tài khoản PH.',
+        required: true,
+      },
+      {
+        column: 'Số CCCD Phụ huynh 1',
+        rule: 'Tùy chọn. 12 chữ số căn cước công dân.',
+        required: false,
+      },
+      {
+        column: 'Họ tên Phụ huynh 2',
+        rule: 'Tùy chọn. Tên mẹ hoặc người giám hộ thứ hai.',
+        required: false,
+      },
+      {
+        column: 'Quan hệ PH 2',
+        rule: 'Tùy chọn. Điền "Mẹ", "Bố" hoặc quan hệ gia đình.',
+        required: false,
+      },
+      {
+        column: 'Số ĐT Phụ huynh 2',
+        rule: 'Tùy chọn. Số ĐT di động của phụ huynh 2 nếu có.',
+        required: false,
+      },
+      {
+        column: 'Số CCCD Phụ huynh 2',
+        rule: 'Tùy chọn. 12 chữ số căn cước công dân của PH 2.',
+        required: false,
+      },
+      {
+        column: 'Ghi chú dị ứng/sức khỏe',
+        rule: 'Tùy chọn. Ghi rõ dị ứng thực phẩm, thuốc hoặc bệnh lý nền để nhà bếp/GV lưu ý.',
+        required: false,
+      },
     ];
 
     return buildImportTemplateWorkbook({
@@ -186,7 +250,9 @@ export class StudentImportExportService {
 
       const rowErrors = [];
 
-      const rawCode = String(row.getCell(1).value || '').trim().toUpperCase();
+      const rawCode = String(row.getCell(1).value || '')
+        .trim()
+        .toUpperCase();
       const fullName = String(rawFullName || '').trim();
       const rawDob = row.getCell(3).value;
       const rawGender = String(row.getCell(4).value || '').trim();
@@ -222,17 +288,45 @@ export class StudentImportExportService {
         rowErrors.push('Họ và tên học sinh không được để trống.');
       }
 
-      // Validate Ngày sinh
+      // Validate Ngày sinh (từ 24 tháng đến 9 tuổi)
       const dob = parseExcelDate(rawDob);
       if (!dob) {
         rowErrors.push('Ngày sinh không hợp lệ (cần định dạng dd/mm/yyyy).');
       } else {
         const now = new Date();
-        const ageInDays = (now.getTime() - dob.getTime()) / (1000 * 3600 * 24);
-        if (dob.getTime() > now.getTime()) {
+        const today = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+        const dobOnly = new Date(dob.getFullYear(), dob.getMonth(), dob.getDate());
+        const maxDob = new Date(today.getFullYear(), today.getMonth() - 24, today.getDate());
+        const minDob = new Date(today.getFullYear() - 9, today.getMonth(), today.getDate());
+        if (dobOnly > today) {
           rowErrors.push('Ngày sinh không được ở tương lai.');
-        } else if (ageInDays < 180 || ageInDays > 2555) {
-          rowErrors.push('Độ tuổi học sinh phải từ 6 tháng đến 7 tuổi.');
+        } else if (dobOnly > maxDob || dobOnly < minDob) {
+          rowErrors.push('Độ tuổi học sinh phải từ 24 tháng đến 9 tuổi.');
+        }
+      }
+
+      // Validate Ngày nhập học (nếu có điền; bỏ trống thì mặc định ngày hiện tại)
+      const parsedEnrollmentDate = rawEnrollmentDate ? parseExcelDate(rawEnrollmentDate) : null;
+      if (rawEnrollmentDate && !parsedEnrollmentDate) {
+        rowErrors.push('Ngày nhập học không hợp lệ (cần định dạng dd/mm/yyyy).');
+      } else if (parsedEnrollmentDate) {
+        const now = new Date();
+        const today = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+        const enrollOnly = new Date(
+          parsedEnrollmentDate.getFullYear(),
+          parsedEnrollmentDate.getMonth(),
+          parsedEnrollmentDate.getDate(),
+        );
+        if (enrollOnly > today) {
+          rowErrors.push('Ngày nhập học không được lớn hơn ngày hiện tại.');
+        } else if (dob) {
+          const minEnroll = new Date(dob.getFullYear(), dob.getMonth() + 24, dob.getDate());
+          const maxEnroll = new Date(dob.getFullYear() + 9, dob.getMonth(), dob.getDate());
+          if (enrollOnly < minEnroll) {
+            rowErrors.push('Ngày nhập học phải sau ngày sinh ít nhất 24 tháng.');
+          } else if (enrollOnly > maxEnroll) {
+            rowErrors.push('Độ tuổi nhập học mầm non phải từ 24 tháng đến 9 tuổi.');
+          }
         }
       }
 
@@ -262,12 +356,16 @@ export class StudentImportExportService {
         rowErrors.push('Họ tên phụ huynh 1 không được để trống.');
       }
       if (!parentPhone || !/^0\d{9}$/.test(parentPhone)) {
-        rowErrors.push('Số điện thoại phụ huynh 1 phải là 10 số di động hợp lệ (bắt đầu bằng số 0).');
+        rowErrors.push(
+          'Số điện thoại phụ huynh 1 phải là 10 số di động hợp lệ (bắt đầu bằng số 0).',
+        );
       }
 
       // Validate Phụ huynh 2 (nếu có điền)
       if (parent2Phone && !/^0\d{9}$/.test(parent2Phone)) {
-        rowErrors.push('Số điện thoại phụ huynh 2 phải là 10 số di động hợp lệ (bắt đầu bằng số 0).');
+        rowErrors.push(
+          'Số điện thoại phụ huynh 2 phải là 10 số di động hợp lệ (bắt đầu bằng số 0).',
+        );
       }
 
       // Validate Lớp học (nếu có điền)
@@ -280,7 +378,9 @@ export class StudentImportExportService {
           // Check capacity limit 40 students per class (BR-36 / MSG100)
           const currentInClass = classAssignedCountMap.get(matchedClass.class_id.toString()) || 0;
           if (currentInClass >= 40) {
-            rowErrors.push(`Việc phân lớp này sẽ làm số học sinh vượt quá giới hạn 40 học sinh của lớp.`);
+            rowErrors.push(
+              `Việc phân lớp này sẽ làm số học sinh vượt quá giới hạn 40 học sinh của lớp.`,
+            );
           } else {
             // Count tentatively for remaining rows in batch
             classAssignedCountMap.set(matchedClass.class_id.toString(), currentInClass + 1);
@@ -306,8 +406,12 @@ export class StudentImportExportService {
         className: rawClassName || null,
         classId: matchedClass ? matchedClass.class_id.toString() : null,
         classPublicId: matchedClass ? matchedClass.public_id : null,
-        enrollmentDate: parseExcelDate(rawEnrollmentDate) ? formatDateDMY(parseExcelDate(rawEnrollmentDate)) : formatDateDMY(new Date()),
-        enrollmentDateRaw: parseExcelDate(rawEnrollmentDate) ? parseExcelDate(rawEnrollmentDate).toISOString() : new Date().toISOString(),
+        enrollmentDate: parseExcelDate(rawEnrollmentDate)
+          ? formatDateDMY(parseExcelDate(rawEnrollmentDate))
+          : formatDateDMY(new Date()),
+        enrollmentDateRaw: parseExcelDate(rawEnrollmentDate)
+          ? parseExcelDate(rawEnrollmentDate).toISOString()
+          : new Date().toISOString(),
         parentName,
         relationship: rawRelation || 'Bố',
         parentPhone,
@@ -387,7 +491,9 @@ export class StudentImportExportService {
           }
 
           // 1. Tạo Student
-          const dob = item.dateOfBirthRaw ? new Date(item.dateOfBirthRaw) : new Date(item.dateOfBirth);
+          const dob = item.dateOfBirthRaw
+            ? new Date(item.dateOfBirthRaw)
+            : new Date(item.dateOfBirth);
           const enrollDate = item.enrollmentDateRaw ? new Date(item.enrollmentDateRaw) : new Date();
 
           const student = await tx.student.create({
@@ -448,7 +554,10 @@ export class StudentImportExportService {
 
         results.successCount++;
       } catch (err) {
-        logger.error(`[StudentImport] Error importing row ${item.rowNumber} (${item.fullName}):`, err);
+        logger.error(
+          `[StudentImport] Error importing row ${item.rowNumber} (${item.fullName}):`,
+          err,
+        );
         results.failedCount++;
         results.errors.push({
           rowNumber: item.rowNumber,
@@ -469,7 +578,8 @@ export class StudentImportExportService {
 
     const normalizedStatus = status && status !== 'ALL' ? String(status).toUpperCase() : null;
     const isHistoricalStatus =
-      normalizedStatus && ['RESERVED', 'TRANSFERRED', 'DROPPED_OUT', 'DROPPED', 'GRADUATED'].includes(normalizedStatus);
+      normalizedStatus &&
+      ['RESERVED', 'TRANSFERRED', 'DROPPED_OUT', 'DROPPED', 'GRADUATED'].includes(normalizedStatus);
 
     if (normalizedStatus) {
       where.status = normalizedStatus;
@@ -491,7 +601,13 @@ export class StudentImportExportService {
       const targetClass = await prisma.class.findFirst({
         where: {
           OR: [
-            { public_id: /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(classId) ? classId : undefined },
+            {
+              public_id: /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(
+                classId,
+              )
+                ? classId
+                : undefined,
+            },
             { class_id: /^\d+$/.test(classId) ? BigInt(classId) : undefined },
           ].filter(Boolean),
         },
@@ -509,8 +625,19 @@ export class StudentImportExportService {
               some: {
                 class: {
                   OR: [
-                    { school_year: { public_id: /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(schoolYearId) ? schoolYearId : undefined } },
-                    { school_year_id: /^\d+$/.test(schoolYearId) ? BigInt(schoolYearId) : undefined },
+                    {
+                      school_year: {
+                        public_id:
+                          /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(
+                            schoolYearId,
+                          )
+                            ? schoolYearId
+                            : undefined,
+                      },
+                    },
+                    {
+                      school_year_id: /^\d+$/.test(schoolYearId) ? BigInt(schoolYearId) : undefined,
+                    },
                   ].filter(Boolean),
                 },
               },
@@ -525,7 +652,16 @@ export class StudentImportExportService {
           some: {
             class: {
               OR: [
-                { school_year: { public_id: /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(schoolYearId) ? schoolYearId : undefined } },
+                {
+                  school_year: {
+                    public_id:
+                      /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(
+                        schoolYearId,
+                      )
+                        ? schoolYearId
+                        : undefined,
+                  },
+                },
                 { school_year_id: /^\d+$/.test(schoolYearId) ? BigInt(schoolYearId) : undefined },
               ].filter(Boolean),
             },
@@ -578,7 +714,9 @@ export class StudentImportExportService {
     applyHeaderStyles(headerRow);
 
     if (students.length === 0) {
-      const emptyRow = worksheet.addRow(['(Không có dữ liệu học sinh phù hợp với bộ lọc hiện tại)']);
+      const emptyRow = worksheet.addRow([
+        '(Không có dữ liệu học sinh phù hợp với bộ lọc hiện tại)',
+      ]);
       worksheet.mergeCells(startRow + 1, 1, startRow + 1, totalCols);
       emptyRow.getCell(1).alignment = { horizontal: 'center', vertical: 'middle' };
       emptyRow.getCell(1).font = { italic: true, color: { argb: 'FF888888' }, size: 11 };

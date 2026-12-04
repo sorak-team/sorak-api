@@ -69,10 +69,7 @@ export const getImportTemplate = async (req, res) => {
     'Content-Type',
     'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
   );
-  res.setHeader(
-    'Content-Disposition',
-    'attachment; filename="Mau_Nhap_Hoc_Sinh_Sorak.xlsx"',
-  );
+  res.setHeader('Content-Disposition', 'attachment; filename="Mau_Nhap_Hoc_Sinh_Sorak.xlsx"');
   res.send(buffer);
 };
 
@@ -81,7 +78,9 @@ export const getImportTemplate = async (req, res) => {
  */
 export const previewImport = async (req, res) => {
   if (!req.file) {
-    return res.status(400).json({ success: false, message: 'Vui lòng chọn file Excel để tải lên.' });
+    return res
+      .status(400)
+      .json({ success: false, message: 'Vui lòng chọn file Excel để tải lên.' });
   }
   const result = await studentImportExportService.previewImport(req.file.buffer);
   res.success(result, 'Kiểm tra tệp dữ liệu thành công');
@@ -107,9 +106,6 @@ export const exportStudentsExcel = async (req, res) => {
     'Content-Type',
     'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
   );
-  res.setHeader(
-    'Content-Disposition',
-    `attachment; filename="${filename}"`,
-  );
+  res.setHeader('Content-Disposition', `attachment; filename="${filename}"`);
   res.send(buffer);
 };

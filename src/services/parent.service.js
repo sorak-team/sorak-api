@@ -11,9 +11,30 @@ import { getClassificationFromZScores } from '../utils/who-calculator.js';
 import { assessmentService } from './assessment.service.js';
 import { classService } from './class.service.js';
 
-function resolveAcademicWeekDates(weekId) {
+function resolveAcademicWeekDates(weekId, schoolYear = null) {
   if (!weekId) return null;
-  const startMonday = new Date(Date.UTC(2026, 8, 7)); // 07 Sep 2026
+
+  let startYear = 2026;
+  if (schoolYear) {
+    if (schoolYear.start_date || schoolYear.startDate) {
+      const dt = new Date(schoolYear.start_date || schoolYear.startDate);
+      if (!isNaN(dt.getTime())) {
+        startYear = dt.getFullYear();
+      }
+    } else if (schoolYear.name) {
+      const match = String(schoolYear.name).match(/(\d{4})/);
+      if (match) {
+        startYear = parseInt(match[1], 10);
+      }
+    }
+  }
+
+  // Khai giảng vào Thứ Hai đầu tiên của tháng 9
+  const firstSep = new Date(Date.UTC(startYear, 8, 1));
+  const dayOfWeek = firstSep.getUTCDay(); // 0 is Sunday, 1 is Monday
+  const daysUntilMonday = dayOfWeek === 1 ? 0 : dayOfWeek === 0 ? 1 : 8 - dayOfWeek;
+  const startMonday = new Date(Date.UTC(startYear, 8, 1 + daysUntilMonday));
+
   for (let i = 1; i <= 39; i++) {
     let id = `w-${i}`;
     if (i === 1) id = 'w-sep-1';
@@ -88,7 +109,7 @@ class ParentService {
           s.id === targetStudentId ||
           s.studentCode === targetStudentId ||
           s.username === targetStudentId ||
-          String(s.studentId) === targetStudentId
+          String(s.studentId) === targetStudentId,
       );
 
       if (!isSibling) {
@@ -100,7 +121,7 @@ class ParentService {
           OR: [
             { public_id: targetStudentId },
             { student_code: targetStudentId },
-            ...( /^\d+$/.test(targetStudentId) ? [{ student_id: BigInt(targetStudentId) }] : [] ),
+            ...(/^\d+$/.test(targetStudentId) ? [{ student_id: BigInt(targetStudentId) }] : []),
           ],
           deleted_at: null,
         },
@@ -268,12 +289,13 @@ class ParentService {
     }
     if (!selectedEnrollment) {
       selectedEnrollment =
-        student.student_enrollments?.find((e) => !e.left_at) ||
-        student.student_enrollments?.[0];
+        student.student_enrollments?.find((e) => !e.left_at) || student.student_enrollments?.[0];
     }
 
     const homeroomClass = selectedEnrollment?.class;
-    const isHistorical = Boolean(selectedEnrollment?.left_at || selectedEnrollment?.status === 'COMPLETED');
+    const isHistorical = Boolean(
+      selectedEnrollment?.left_at || selectedEnrollment?.status === 'COMPLETED',
+    );
     const primaryTeacher =
       homeroomClass?.teacher_classes?.find((tc) => !tc.left_at)?.teacher ||
       homeroomClass?.teacher_classes?.[0]?.teacher;
@@ -290,7 +312,15 @@ class ParentService {
 
     // 1. Today's Attendance
     const todayStart = new Date(today.getFullYear(), today.getMonth(), today.getDate());
-    const todayEnd = new Date(today.getFullYear(), today.getMonth(), today.getDate(), 23, 59, 59, 999);
+    const todayEnd = new Date(
+      today.getFullYear(),
+      today.getMonth(),
+      today.getDate(),
+      23,
+      59,
+      59,
+      999,
+    );
 
     // Check if today is a school holiday
     let todayHoliday = null;
@@ -306,14 +336,22 @@ class ParentService {
           },
         });
         if (holidayRecord) {
-          const isExplicitEvent = (holidayRecord.description || '').includes('[SỰ KIỆN]') || (holidayRecord.description || '').includes('[EVENT]');
-          const itemType = isExplicitEvent ? 'EVENT' : (holidayRecord.is_teaching_allowed ? 'EVENT' : 'HOLIDAY');
+          const isExplicitEvent =
+            (holidayRecord.description || '').includes('[SỰ KIỆN]') ||
+            (holidayRecord.description || '').includes('[EVENT]');
+          const itemType = isExplicitEvent
+            ? 'EVENT'
+            : holidayRecord.is_teaching_allowed
+              ? 'EVENT'
+              : 'HOLIDAY';
           todayHoliday = {
             id: holidayRecord.public_id || holidayRecord.holiday_id.toString(),
             name: holidayRecord.name,
             startDate: holidayRecord.start_date.toISOString().slice(0, 10),
             endDate: holidayRecord.end_date.toISOString().slice(0, 10),
-            makeupDate: holidayRecord.makeup_date ? holidayRecord.makeup_date.toISOString().slice(0, 10) : null,
+            makeupDate: holidayRecord.makeup_date
+              ? holidayRecord.makeup_date.toISOString().slice(0, 10)
+              : null,
             isTeachingAllowed: holidayRecord.is_teaching_allowed,
             type: itemType,
             description: holidayRecord.description,
@@ -409,37 +447,50 @@ class ParentService {
     });
 
     // 6. Routine slots & Today's timetable (Đồng bộ dữ liệu thực tế bài dạy & đánh giá của bé)
-    const dayOfWeekMap = ['SUNDAY', 'MONDAY', 'TUESDAY', 'WEDNESDAY', 'THURSDAY', 'FRIDAY', 'SATURDAY'];
+    const dayOfWeekMap = [
+      'SUNDAY',
+      'MONDAY',
+      'TUESDAY',
+      'WEDNESDAY',
+      'THURSDAY',
+      'FRIDAY',
+      'SATURDAY',
+    ];
     const currentDow = dayOfWeekMap[today.getDay()];
 
     let todayScheduledActivities = [];
     if (homeroomClass) {
       try {
-        todayScheduledActivities = await prisma.subThemeActivity.findMany({
-          where: {
-            class_id: homeroomClass.class_id,
-            OR: [
-              {
-                scheduled_date: {
-                  gte: todayStart,
-                  lte: todayEnd,
-                },
-              },
-              {
-                day_of_week: currentDow,
-              },
-            ],
-          },
-          include: {
-            activity: {
-              include: {
-                content: {
-                  include: { goal: true },
-                },
+        const todayUtcDate = new Date(
+          Date.UTC(today.getFullYear(), today.getMonth(), today.getDate()),
+        );
+        const slotInclude = {
+          activity: {
+            include: {
+              content: {
+                include: { goal: true },
               },
             },
           },
+        };
+        todayScheduledActivities = await prisma.subThemeActivity.findMany({
+          where: {
+            class_id: homeroomClass.class_id,
+            scheduled_date: todayUtcDate,
+          },
+          include: slotInclude,
+          orderBy: [{ order_index: 'asc' }, { id: 'asc' }],
         });
+        if (todayScheduledActivities.length === 0) {
+          todayScheduledActivities = await prisma.subThemeActivity.findMany({
+            where: {
+              class_id: homeroomClass.class_id,
+              day_of_week: currentDow,
+            },
+            include: slotInclude,
+            orderBy: [{ scheduled_date: 'desc' }, { order_index: 'asc' }, { id: 'asc' }],
+          });
+        }
       } catch (e) {
         logger.warn({ error: e.message }, 'Failed to load today activities for routine slots');
       }
@@ -467,70 +518,100 @@ class ParentService {
         slot: 'ARRIVAL_PLAY',
         time: '07:00 – 08:00',
         title: 'Đón trẻ & Thể dục sáng',
-        description: 'Cô giáo đón bé tại cửa lớp, kiểm tra thân nhiệt và hướng dẫn bé cất cặp, giày dép vào ngăn tủ riêng. Bé cùng các bạn ra sân tập bài thể dục buổi sáng theo nhạc sôi động.',
+        description:
+          'Cô giáo đón bé tại cửa lớp, kiểm tra thân nhiệt và hướng dẫn bé cất cặp, giày dép vào ngăn tủ riêng. Bé cùng các bạn ra sân tập bài thể dục buổi sáng theo nhạc sôi động.',
         icon: 'Sun',
         category: 'Đón trẻ',
-        status: today.getHours() >= 8 ? 'completed' : today.getHours() >= 7 ? 'in_progress' : 'upcoming',
+        status:
+          today.getHours() >= 8 ? 'completed' : today.getHours() >= 7 ? 'in_progress' : 'upcoming',
       },
       {
         id: 'slot-2',
         slot: 'DIRECTED_STUDY',
         time: '08:30 – 09:30',
         title: 'Hoạt động học có chủ đích',
-        description: 'Khám phá khoa học, làm quen với toán học và rèn luyện kỹ năng ngôn ngữ theo chủ đề tuần.',
+        description:
+          'Khám phá khoa học, làm quen với toán học và rèn luyện kỹ năng ngôn ngữ theo chủ đề tuần.',
         icon: 'BookOpen',
         category: 'Học có chủ đích',
-        status: today.getHours() >= 10 ? 'completed' : today.getHours() >= 8 ? 'in_progress' : 'upcoming',
+        status:
+          today.getHours() >= 10 ? 'completed' : today.getHours() >= 8 ? 'in_progress' : 'upcoming',
       },
       {
         id: 'slot-3',
         slot: 'CORNER_PLAY',
         time: '09:30 – 10:30',
         title: 'Hoạt động chơi ở các góc',
-        description: 'Góc phân vai: Bé đóng vai đầu bếp nhí nấu súp rau củ. Góc xây dựng: Lắp ráp công viên khủng long cùng nhóm bạn.',
+        description:
+          'Góc phân vai: Bé đóng vai đầu bếp nhí nấu súp rau củ. Góc xây dựng: Lắp ráp công viên khủng long cùng nhóm bạn.',
         icon: 'Gamepad2',
         category: 'Chơi góc',
-        status: today.getHours() >= 11 ? 'completed' : today.getHours() >= 9 ? 'in_progress' : 'upcoming',
+        status:
+          today.getHours() >= 11 ? 'completed' : today.getHours() >= 9 ? 'in_progress' : 'upcoming',
       },
       {
         id: 'slot-4',
         slot: 'OUTDOOR_PLAY',
         time: '10:30 – 11:15',
         title: 'Chơi ngoài trời & Khám phá thiên nhiên',
-        description: 'Vận động thể chất, hít thở không khí trong lành, quan sát vườn cây và chơi trò chơi vận động cùng bạn bè.',
+        description:
+          'Vận động thể chất, hít thở không khí trong lành, quan sát vườn cây và chơi trò chơi vận động cùng bạn bè.',
         icon: 'Trees',
         category: 'Ngoài trời',
-        status: today.getHours() >= 12 ? 'completed' : today.getHours() >= 10 ? 'in_progress' : 'upcoming',
+        status:
+          today.getHours() >= 12
+            ? 'completed'
+            : today.getHours() >= 10
+              ? 'in_progress'
+              : 'upcoming',
       },
       {
         id: 'slot-5',
         slot: 'HYGIENE_MEAL_SLEEP',
         time: '11:30 – 14:00',
         title: 'Vệ sinh, Ăn trưa & Giấc ngủ trưa',
-        description: 'Bé rửa tay sạch sẽ trước khi ăn, tự xúc cơm ngoan, ăn hết phần cơm dinh dưỡng và ngủ trưa tròn giấc.',
+        description:
+          'Bé rửa tay sạch sẽ trước khi ăn, tự xúc cơm ngoan, ăn hết phần cơm dinh dưỡng và ngủ trưa tròn giấc.',
         icon: 'Moon',
         category: 'Nuôi dưỡng',
-        status: today.getHours() >= 14 ? 'completed' : today.getHours() >= 11 ? 'in_progress' : 'upcoming',
+        status:
+          today.getHours() >= 14
+            ? 'completed'
+            : today.getHours() >= 11
+              ? 'in_progress'
+              : 'upcoming',
       },
       {
         id: 'slot-6',
         slot: 'AFTERNOON_ACTIVITY',
         time: '14:30 – 15:30',
         title: 'Bữa phụ chiều & Sinh hoạt văn nghệ',
-        description: 'Bữa phụ dinh dưỡng (sữa tươi/bánh flan), ôn tập bài hát, thơ và rèn kỹ năng tự phục vụ.',
+        description:
+          'Bữa phụ dinh dưỡng (sữa tươi/bánh flan), ôn tập bài hát, thơ và rèn kỹ năng tự phục vụ.',
         icon: 'Coffee',
         category: 'Sinh hoạt chiều',
-        status: today.getHours() >= 16 ? 'completed' : today.getHours() >= 14 ? 'in_progress' : 'upcoming',
+        status:
+          today.getHours() >= 16
+            ? 'completed'
+            : today.getHours() >= 14
+              ? 'in_progress'
+              : 'upcoming',
       },
       {
         id: 'slot-7',
         slot: 'RETURN_CHILD',
         time: '16:30 – 17:30',
         title: 'Trả trẻ & Trao đổi phụ huynh',
-        description: 'Bé sắp xếp đồ dùng vào ba lô, chào cô và các bạn. Giáo viên đối chiếu người đón được ủy thác và bàn giao an toàn.',
+        description:
+          'Bé sắp xếp đồ dùng vào ba lô, chào cô và các bạn. Giáo viên đối chiếu người đón được ủy thác và bàn giao an toàn.',
         icon: 'HeartHandshake',
         category: 'Trả trẻ',
-        status: today.getHours() >= 18 ? 'completed' : today.getHours() >= 16 ? 'in_progress' : 'upcoming',
+        status:
+          today.getHours() >= 18
+            ? 'completed'
+            : today.getHours() >= 16
+              ? 'in_progress'
+              : 'upcoming',
       },
     ];
 
@@ -540,8 +621,11 @@ class ParentService {
       const customDesc = sa?.activity?.procedure || sa?.activity?.objective || base.description;
       const objective = sa?.activity?.objective || sa?.activity?.content?.goal?.title || null;
 
-      const da = sa?.activity_id
-        ? todayDailyAssessments.find((a) => a.activity_id === sa.activity_id)
+      const da = sa
+        ? todayDailyAssessments.find((a) => a.sub_theme_activity_id === sa.id) ||
+          todayDailyAssessments.find(
+            (a) => !a.sub_theme_activity_id && a.activity_id === sa.activity_id,
+          )
         : null;
 
       let badge = 'Sắp diễn ra';
@@ -621,7 +705,9 @@ class ParentService {
         fullName: student.full_name,
         avatarUrl: student.avatar_url,
         gender: student.gender === 'MALE' ? 'Nam' : 'Nữ',
-        dob: student.date_of_birth ? new Date(student.date_of_birth).toLocaleDateString('vi-VN') : null,
+        dob: student.date_of_birth
+          ? new Date(student.date_of_birth).toLocaleDateString('vi-VN')
+          : null,
         age: ageString,
         status: student.status,
         allergyNotes: student.allergy_notes || 'Không ghi nhận dị ứng',
@@ -665,7 +751,9 @@ class ParentService {
         status: todayAttendance?.status || 'NOT_YET',
         statusLabel:
           todayAttendance?.status === 'PRESENT'
-            ? (todayAttendance.check_out_time ? 'Đã đón về' : 'Đã điểm danh')
+            ? todayAttendance.check_out_time
+              ? 'Đã đón về'
+              : 'Đã điểm danh'
             : todayAttendance?.status === 'EXCUSED_ABSENCE'
               ? 'Nghỉ có phép'
               : todayAttendance?.status === 'UNEXCUSED_ABSENCE'
@@ -676,7 +764,9 @@ class ParentService {
               hour: '2-digit',
               minute: '2-digit',
             })
-          : (todayAttendance?.status === 'PRESENT' ? '07:30' : null),
+          : todayAttendance?.status === 'PRESENT'
+            ? '07:30'
+            : null,
         checkOutTime: todayAttendance?.check_out_time
           ? new Date(todayAttendance.check_out_time).toLocaleTimeString('vi-VN', {
               hour: '2-digit',
@@ -707,7 +797,8 @@ class ParentService {
         hasRoseThisWeek: hasCurrentWeekRose,
         currentWeekNum,
         rosesCount: monthlyAssessment?.roses_count ?? (hasCurrentWeekRose ? 1 : 0),
-        teacherNotes: monthlyAssessment?.teacher_notes || 'Bé ngoan, lễ phép và hòa đồng với bạn bè.',
+        teacherNotes:
+          monthlyAssessment?.teacher_notes || 'Bé ngoan, lễ phép và hòa đồng với bạn bè.',
         evaluatedBy: monthlyAssessment?.evaluator?.teacher?.full_name || 'Cô giáo chủ nhiệm',
       },
       healthSnapshot: {
@@ -764,12 +855,13 @@ class ParentService {
     }
     if (!selectedEnrollment) {
       selectedEnrollment =
-        student.student_enrollments?.find((e) => !e.left_at) ||
-        student.student_enrollments?.[0];
+        student.student_enrollments?.find((e) => !e.left_at) || student.student_enrollments?.[0];
     }
 
     const homeroomClass = selectedEnrollment?.class;
-    const isHistorical = Boolean(selectedEnrollment?.left_at || selectedEnrollment?.status === 'COMPLETED');
+    const isHistorical = Boolean(
+      selectedEnrollment?.left_at || selectedEnrollment?.status === 'COMPLETED',
+    );
     const primaryTeacher =
       homeroomClass?.teacher_classes?.find((tc) => !tc.left_at)?.teacher ||
       homeroomClass?.teacher_classes?.[0]?.teacher;
@@ -1118,7 +1210,9 @@ class ParentService {
         studentCode: student.student_code,
         studentName: student.full_name,
         type: 'PICKUP_AUTH_CREATED',
-        class_id: homeroomClass?.public_id || (homeroomClass?.class_id ? homeroomClass.class_id.toString() : null),
+        class_id:
+          homeroomClass?.public_id ||
+          (homeroomClass?.class_id ? homeroomClass.class_id.toString() : null),
         class_public_id: homeroomClass?.public_id || null,
         className: homeroomClass?.name || null,
       };
@@ -1161,7 +1255,8 @@ class ParentService {
 
     return {
       id: newAuth.public_id,
-      message: 'Gửi yêu cầu ủy thác đón con thành công. Giáo viên phụ trách sẽ sớm kiểm tra và phê duyệt.',
+      message:
+        'Gửi yêu cầu ủy thác đón con thành công. Giáo viên phụ trách sẽ sớm kiểm tra và phê duyệt.',
     };
   }
 
@@ -1239,18 +1334,17 @@ class ParentService {
 
     let selectedEnrollment = null;
     if (classId) {
-      selectedEnrollment = student.student_enrollments?.find(
-        (e) => e.class?.public_id === classId,
-      );
+      selectedEnrollment = student.student_enrollments?.find((e) => e.class?.public_id === classId);
     }
     if (!selectedEnrollment) {
       selectedEnrollment =
-        student.student_enrollments?.find((e) => !e.left_at) ||
-        student.student_enrollments?.[0];
+        student.student_enrollments?.find((e) => !e.left_at) || student.student_enrollments?.[0];
     }
 
     const homeroomClass = selectedEnrollment?.class;
-    const isHistorical = Boolean(selectedEnrollment?.left_at || selectedEnrollment?.status === 'COMPLETED');
+    const isHistorical = Boolean(
+      selectedEnrollment?.left_at || selectedEnrollment?.status === 'COMPLETED',
+    );
 
     // Recorded monthly assessments in DB for this student (optionally scoped to selected class)
     const dbAssessments = await prisma.monthlyAssessment.findMany({
@@ -1273,12 +1367,23 @@ class ParentService {
     const startM = syStart.getMonth() + 1;
     const startY = syStart.getFullYear();
 
-    // Build complete list of months in the academic year up to current month (or all school year months)
+    const syEnd = homeroomClass?.school_year?.end_date
+      ? new Date(homeroomClass.school_year.end_date)
+      : new Date(startY + 1, 4, 31);
+    const endM = syEnd.getMonth() + 1;
+    const endY = syEnd.getFullYear();
+
+    // Cap upper month/year at school year end_date when viewing a past school year
+    const isPastSchoolYear = endY < curY || (endY === curY && endM < curM);
+    const capM = isPastSchoolYear ? endM : curM;
+    const capY = isPastSchoolYear ? endY : curY;
+
+    // Build complete list of months in the academic year up to current month (or school year end)
     const historyMonths = [];
     const seenPeriod = new Set();
 
-    let mRunner = curM;
-    let yRunner = curY;
+    let mRunner = capM;
+    let yRunner = capY;
     while (true) {
       const key = `${yRunner}-${mRunner}`;
       if (!seenPeriod.has(key)) {
@@ -1288,7 +1393,7 @@ class ParentService {
         historyMonths.push({
           month: mRunner,
           year: yRunner,
-          label: `Tháng ${mRunner}/${yRunner}${mRunner === curM && yRunner === curY ? ' (Hiện tại)' : ''}`,
+          label: `Tháng ${mRunner}/${yRunner}${!isPastSchoolYear && mRunner === curM && yRunner === curY ? ' (Hiện tại)' : ''}`,
           rosesCount: isPub ? dbRec.roses_count : 0,
           isEvaluated: isPub,
           isPublished: isPub,
@@ -1323,12 +1428,17 @@ class ParentService {
     let targetMonth = month ? parseInt(month, 10) : null;
     let targetYear = year ? parseInt(year, 10) : null;
 
-    // Default to latest published month, or previous completed month (e.g. Month 10)
+    // Default to latest published month, or end of past school year / previous completed month
     if (!targetMonth) {
-      const latestPublished = dbAssessments.find((d) => d.is_published && d.roses_count > 0) || dbAssessments.find((d) => d.is_published);
+      const latestPublished =
+        dbAssessments.find((d) => d.is_published && d.roses_count > 0) ||
+        dbAssessments.find((d) => d.is_published);
       if (latestPublished) {
         targetMonth = latestPublished.month;
         targetYear = latestPublished.year;
+      } else if (isPastSchoolYear) {
+        targetMonth = endM;
+        targetYear = endY;
       } else {
         targetMonth = curM === 1 ? 12 : curM - 1;
         targetYear = curM === 1 ? curY - 1 : curY;
@@ -1369,7 +1479,9 @@ class ParentService {
       },
     });
 
-    const isEnded = monthlyOverview?.classInfo?.isEnded ?? (new Date(targetYear, targetMonth, 0, 23, 59, 59, 999) < today);
+    const isEnded =
+      monthlyOverview?.classInfo?.isEnded ??
+      new Date(targetYear, targetMonth, 0, 23, 59, 59, 999) < today;
     const monthWeeks = [1, 2, 3, 4];
 
     const weeklyStats = {};
@@ -1381,15 +1493,15 @@ class ParentService {
 
       const attTotal = liveStat?.attendanceTotal ?? 5;
       const attPresent = Math.min(
-        Number(liveStat?.attendancePresent ?? (isRose ? 5 : (assessment ? 4 : 0))),
-        attTotal
+        Number(liveStat?.attendancePresent ?? (isRose ? 5 : assessment ? 4 : 0)),
+        attTotal,
       );
       const attRate = Math.min(100, Math.round((attPresent / (attTotal || 5)) * 100));
 
       const goalTotal = liveStat?.goalsTotal ?? 4;
       const goalAchieved = Math.min(
-        Number(liveStat?.goalsAchieved ?? (isRose ? 4 : (assessment ? 3 : 0))),
-        goalTotal
+        Number(liveStat?.goalsAchieved ?? (isRose ? 4 : assessment ? 3 : 0)),
+        goalTotal,
       );
       const goalRate = Math.min(100, Math.round((goalAchieved / (goalTotal || 4)) * 100));
 
@@ -1440,10 +1552,11 @@ class ParentService {
     const rosesCount = assessment ? assessment.roses_count : (studentAssessment?.rosesCount ?? 0);
     // Quy tắc: Đạt ít nhất 4 hoa hồng trong tháng thì được 1 hoa sen (dù tháng có 4 hay 5 tuần)
     const lotusTarget = 4;
-    const isLotus = studentAssessment?.isLotus ?? (rosesCount >= lotusTarget);
+    const isLotus = studentAssessment?.isLotus ?? rosesCount >= lotusTarget;
 
     const homeroomTeacher = homeroomClass?.teacher_classes?.[0]?.teacher?.full_name;
-    const evaluatorName = assessment?.evaluator?.teacher?.full_name || homeroomTeacher || 'Quang Nhật Phi Yến';
+    const evaluatorName =
+      assessment?.evaluator?.teacher?.full_name || homeroomTeacher || 'Quang Nhật Phi Yến';
 
     const criteriaRules = [
       {
@@ -1452,7 +1565,8 @@ class ParentService {
         requirement: 'Tỷ lệ đi học >= 80% (từ 4/5 ngày trong tuần)',
         minRate: 80,
         unit: '%',
-        description: 'Bé đi học đều đặn, không nghỉ học không phép, tham gia trọn vẹn các ngày học trong tuần.',
+        description:
+          'Bé đi học đều đặn, không nghỉ học không phép, tham gia trọn vẹn các ngày học trong tuần.',
       },
       {
         id: 'goals',
@@ -1460,14 +1574,16 @@ class ParentService {
         requirement: 'Hoàn thành >= 70% mục tiêu bài học (từ 3/4 mục tiêu/tuần)',
         minRate: 70,
         unit: '%',
-        description: 'Bé hào hứng tham gia các tiết học, vận động và tiếp thu tốt các kỹ năng lứa tuổi mầm non.',
+        description:
+          'Bé hào hứng tham gia các tiết học, vận động và tiếp thu tốt các kỹ năng lứa tuổi mầm non.',
       },
       {
         id: 'health',
         title: 'Thể trạng sức khỏe & Vệ sinh',
         requirement: 'Thể trạng Bình thường hoặc đang được theo dõi chăm sóc tốt',
         allowedStatuses: ['Bình thường', 'Theo dõi nhẹ cân'],
-        description: 'Chỉ số chiều cao, cân nặng và thể chất đạt chuẩn tăng trưởng của Bộ Y tế và WHO.',
+        description:
+          'Chỉ số chiều cao, cân nặng và thể chất đạt chuẩn tăng trưởng của Bộ Y tế và WHO.',
       },
     ];
 
@@ -1519,7 +1635,11 @@ class ParentService {
     if (latestHealth) {
       const notes = (latestHealth.notes || '').toLowerCase();
       const bmi = Number(latestHealth.bmi) || 0;
-      if (notes.includes('nhẹ cân') || notes.includes('suy dinh dưỡng') || (bmi > 0 && bmi < 13.5)) {
+      if (
+        notes.includes('nhẹ cân') ||
+        notes.includes('suy dinh dưỡng') ||
+        (bmi > 0 && bmi < 13.5)
+      ) {
         studentHealthStatus = 'Theo dõi nhẹ cân';
       } else if (notes.includes('thừa cân') || notes.includes('béo phì') || (bmi > 0 && bmi > 18)) {
         studentHealthStatus = 'Theo dõi thừa cân/béo phì';
@@ -1533,8 +1653,12 @@ class ParentService {
     const formatISO = (d) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
 
     const activeSY = homeroomClass?.school_year;
-    const baseS1Start = activeSY?.start_date ? new Date(activeSY.start_date) : new Date('2026-09-07');
-    const baseS1End = activeSY?.semester_1_end_date ? new Date(activeSY.semester_1_end_date) : new Date('2027-01-15');
+    const baseS1Start = activeSY?.start_date
+      ? new Date(activeSY.start_date)
+      : new Date('2026-09-07');
+    const baseS1End = activeSY?.semester_1_end_date
+      ? new Date(activeSY.semester_1_end_date)
+      : new Date('2027-01-15');
     const baseS2Start = new Date(baseS1End);
     baseS2Start.setDate(baseS2Start.getDate() + 1);
     const baseS2End = activeSY?.end_date ? new Date(activeSY.end_date) : new Date('2027-05-31');
@@ -1614,7 +1738,7 @@ class ParentService {
         endDateVN: formatVN(semEnd),
         dateRangeLabel: `${formatVN(semStart)} – ${formatVN(semEnd)}`,
         isStarted,
-        teacherNotes: isPublished ? (sa.teacher_notes || '') : '',
+        teacherNotes: isPublished ? sa.teacher_notes || '' : '',
         evaluatorName: sa.evaluator?.teacher?.full_name || 'Cô giáo chủ nhiệm',
         className: sa.class?.name,
         schoolYear: sa.class?.school_year?.name,
@@ -1623,7 +1747,11 @@ class ParentService {
         isEvaluated,
         isPublished,
         isDraft: !isPublished,
-        statusLabel: isPublished ? 'Đã công bố' : (isStarted ? 'Kết quả học kỳ chưa được công bố' : 'Học kỳ chưa bắt đầu'),
+        statusLabel: isPublished
+          ? 'Đã công bố'
+          : isStarted
+            ? 'Kết quả học kỳ chưa được công bố'
+            : 'Học kỳ chưa bắt đầu',
         createdAt: new Date(sa.created_at).toLocaleDateString('vi-VN'),
       };
     });
@@ -1762,7 +1890,7 @@ class ParentService {
           week3: isMonthlyPublished ? (weeklyStats.week3?.rose ?? false) : false,
           week4: isMonthlyPublished ? (weeklyStats.week4?.rose ?? false) : false,
         },
-        teacherNotes: isMonthlyPublished ? (assessment?.teacher_notes || '') : '',
+        teacherNotes: isMonthlyPublished ? assessment?.teacher_notes || '' : '',
         evaluatorName: isMonthlyPublished ? evaluatorName : 'Cô giáo chủ nhiệm',
         parentFeedback: assessment?.parent_feedback || '',
         feedbackAt: assessment?.feedback_at
@@ -1781,11 +1909,28 @@ class ParentService {
   async getSchedule(accountSub, { classId, date, weekId, startDate, endDate } = {}) {
     const { student } = await this._getStudentForAccount(accountSub);
 
+    let selectedEnrollment = null;
+    if (classId) {
+      selectedEnrollment = student.student_enrollments?.find((e) => e.class?.public_id === classId);
+    }
+    if (!selectedEnrollment) {
+      selectedEnrollment =
+        student.student_enrollments?.find((e) => !e.left_at) || student.student_enrollments?.[0];
+    }
+
+    const homeroomClass = selectedEnrollment?.class;
+    const isHistorical = Boolean(
+      selectedEnrollment?.left_at || selectedEnrollment?.status === 'COMPLETED',
+    );
+    const primaryTeacher =
+      homeroomClass?.teacher_classes?.find((tc) => !tc.left_at)?.teacher ||
+      homeroomClass?.teacher_classes?.[0]?.teacher;
+
     let effectiveStartDate = startDate || null;
     let effectiveEndDate = endDate || null;
 
     if ((!effectiveStartDate || !effectiveEndDate) && weekId) {
-      const resolved = resolveAcademicWeekDates(weekId);
+      const resolved = resolveAcademicWeekDates(weekId, homeroomClass?.school_year);
       if (resolved) {
         effectiveStartDate = resolved.startDate;
         effectiveEndDate = resolved.endDate;
@@ -1822,24 +1967,6 @@ class ParentService {
       leftAt: e.left_at,
     }));
 
-    let selectedEnrollment = null;
-    if (classId) {
-      selectedEnrollment = student.student_enrollments?.find(
-        (e) => e.class?.public_id === classId,
-      );
-    }
-    if (!selectedEnrollment) {
-      selectedEnrollment =
-        student.student_enrollments?.find((e) => !e.left_at) ||
-        student.student_enrollments?.[0];
-    }
-
-    const homeroomClass = selectedEnrollment?.class;
-    const isHistorical = Boolean(selectedEnrollment?.left_at || selectedEnrollment?.status === 'COMPLETED');
-    const primaryTeacher =
-      homeroomClass?.teacher_classes?.find((tc) => !tc.left_at)?.teacher ||
-      homeroomClass?.teacher_classes?.[0]?.teacher;
-
     // School year calendar holidays & events (Ngày nghỉ & sự kiện)
     let holidays = [];
     try {
@@ -1861,8 +1988,10 @@ class ParentService {
         });
 
         holidays = dbHolidays.map((h) => {
-          const isExplicitEvent = (h.description || '').includes('[SỰ KIỆN]') || (h.description || '').includes('[EVENT]');
-          const itemType = isExplicitEvent ? 'EVENT' : (h.is_teaching_allowed ? 'EVENT' : 'HOLIDAY');
+          const isExplicitEvent =
+            (h.description || '').includes('[SỰ KIỆN]') ||
+            (h.description || '').includes('[EVENT]');
+          const itemType = isExplicitEvent ? 'EVENT' : h.is_teaching_allowed ? 'EVENT' : 'HOLIDAY';
           const sDateStr = h.start_date.toISOString().slice(0, 10);
           const eDateStr = h.end_date.toISOString().slice(0, 10);
           const makeupDateStr = h.makeup_date ? h.makeup_date.toISOString().slice(0, 10) : null;
@@ -1876,7 +2005,9 @@ class ParentService {
             type: itemType,
             targetGrades: h.target_grades || [],
             description: h.description,
-            affectsClass: !h.target_grades?.length || (homeroomClass?.age_group ? h.target_grades.includes(homeroomClass.age_group) : true),
+            affectsClass:
+              !h.target_grades?.length ||
+              (homeroomClass?.age_group ? h.target_grades.includes(homeroomClass.age_group) : true),
           };
         });
       }
@@ -1891,7 +2022,8 @@ class ParentService {
         slot: 'ARRIVAL_PLAY',
         time: '07:15 – 08:00',
         title: 'Đón trẻ & Chơi tự do',
-        description: 'Cô giáo đón bé tại cửa lớp, kiểm tra thân nhiệt và hướng dẫn bé cất ba lô, giày dép vào tủ cá nhân.',
+        description:
+          'Cô giáo đón bé tại cửa lớp, kiểm tra thân nhiệt và hướng dẫn bé cất ba lô, giày dép vào tủ cá nhân.',
         icon: 'Sun',
         category: 'Đón trẻ',
       },
@@ -1900,7 +2032,8 @@ class ParentService {
         slot: 'MORNING_EXERCISE',
         time: '08:00 – 08:30',
         title: 'Thể dục sáng',
-        description: 'Tập thể dục đồng diễn toàn trường ngoài sân với các bài tập phát triển cơ thể và khởi động ngày mới.',
+        description:
+          'Tập thể dục đồng diễn toàn trường ngoài sân với các bài tập phát triển cơ thể và khởi động ngày mới.',
         icon: 'Activity',
         category: 'Thể chất',
       },
@@ -1909,7 +2042,8 @@ class ParentService {
         slot: 'DIRECTED_STUDY',
         time: '08:30 – 09:15',
         title: 'Hoạt động học có chủ đích',
-        description: 'Khám phá khoa học, làm quen với toán học và rèn luyện kỹ năng ngôn ngữ theo chủ đề tuần.',
+        description:
+          'Khám phá khoa học, làm quen với toán học và rèn luyện kỹ năng ngôn ngữ theo chủ đề tuần.',
         icon: 'BookOpen',
         category: 'Học tập',
       },
@@ -1918,7 +2052,8 @@ class ParentService {
         slot: 'CORNER_PLAY',
         time: '09:15 – 10:15',
         title: 'Hoạt động chơi góc',
-        description: 'Bé thỏa sức sáng tạo tại góc đóng vai, góc xây dựng, góc nghệ thuật tạo hình và âm nhạc.',
+        description:
+          'Bé thỏa sức sáng tạo tại góc đóng vai, góc xây dựng, góc nghệ thuật tạo hình và âm nhạc.',
         icon: 'Gamepad2',
         category: 'Vui chơi',
       },
@@ -1927,7 +2062,8 @@ class ParentService {
         slot: 'OUTDOOR_PLAY',
         time: '10:15 – 11:00',
         title: 'Chơi ngoài trời & Khám phá thiên nhiên',
-        description: 'Vận động thể chất, hít thở không khí trong lành và quan sát vườn cây của trường.',
+        description:
+          'Vận động thể chất, hít thở không khí trong lành và quan sát vườn cây của trường.',
         icon: 'Trees',
         category: 'Thể chất',
       },
@@ -1936,7 +2072,8 @@ class ParentService {
         slot: 'HYGIENE_MEAL_SLEEP',
         time: '11:00 – 14:00',
         title: 'Vệ sinh, Ăn trưa & Giấc ngủ trưa',
-        description: 'Bé rửa tay sạch sẽ trước khi ăn, thưởng thức bữa trưa dinh dưỡng và ngủ trưa đúng giờ.',
+        description:
+          'Bé rửa tay sạch sẽ trước khi ăn, thưởng thức bữa trưa dinh dưỡng và ngủ trưa đúng giờ.',
         icon: 'Moon',
         category: 'Dinh dưỡng',
       },
@@ -1945,7 +2082,8 @@ class ParentService {
         slot: 'AFTERNOON_ACTIVITY',
         time: '14:00 – 15:30',
         title: 'Bữa phụ & Sinh hoạt chiều',
-        description: 'Thưởng thức sữa hoặc bánh hoa quả nhẹ, cùng cô ôn tập bài hát, thơ và rèn kỹ năng tự phục vụ.',
+        description:
+          'Thưởng thức sữa hoặc bánh hoa quả nhẹ, cùng cô ôn tập bài hát, thơ và rèn kỹ năng tự phục vụ.',
         icon: 'Coffee',
         category: 'Kỹ năng',
       },
@@ -1954,7 +2092,8 @@ class ParentService {
         slot: 'RETURN_CHILD',
         time: '15:30 – 17:00',
         title: 'Trả trẻ & Trao đổi cùng phụ huynh',
-        description: 'Cô giáo nhận diện người đón được ủy thác, trao đổi tình hình trong ngày và tạm biệt bé.',
+        description:
+          'Cô giáo nhận diện người đón được ủy thác, trao đổi tình hình trong ngày và tạm biệt bé.',
         icon: 'HeartHandshake',
         category: 'Trả trẻ',
       },
@@ -2033,7 +2172,8 @@ class ParentService {
             const origActs = weeklyActivities.filter((a) => a.isoDate === origHolidayIso);
             if (origActs.length > 0) {
               const [my, mm, md] = makeupDateStr.split('-');
-              const origDateFormatted = origHolidayIso.slice(8, 10) + '/' + origHolidayIso.slice(5, 7);
+              const origDateFormatted =
+                origHolidayIso.slice(8, 10) + '/' + origHolidayIso.slice(5, 7);
               const mDateObj = new Date(`${makeupDateStr}T00:00:00.000Z`);
               const dow = mDateObj.getUTCDay() === 0 ? 'SUNDAY' : 'SATURDAY';
               const mirrored = origActs.map((act, idx) => ({
@@ -2128,10 +2268,18 @@ class ParentService {
       const hasCheckOut = Boolean(a.check_out_time || a.pickup_person_name);
 
       const checkInTimeStr = a.check_in_time
-        ? new Date(a.check_in_time).toLocaleTimeString('vi-VN', { hour: '2-digit', minute: '2-digit' })
-        : (a.status === 'PRESENT' ? '07:30' : null);
+        ? new Date(a.check_in_time).toLocaleTimeString('vi-VN', {
+            hour: '2-digit',
+            minute: '2-digit',
+          })
+        : a.status === 'PRESENT'
+          ? '07:30'
+          : null;
       const checkOutTimeStr = a.check_out_time
-        ? new Date(a.check_out_time).toLocaleTimeString('vi-VN', { hour: '2-digit', minute: '2-digit' })
+        ? new Date(a.check_out_time).toLocaleTimeString('vi-VN', {
+            hour: '2-digit',
+            minute: '2-digit',
+          })
         : null;
 
       let computedStatus = a.status;
@@ -2184,6 +2332,12 @@ class ParentService {
     const dailyAssessments = await prisma.dailyAssessment.findMany({
       where: assessmentWhere,
       include: {
+        sub_theme_activity: {
+          select: {
+            id: true,
+            routine_slot: true,
+          },
+        },
         activity: {
           include: {
             content: {
@@ -2202,36 +2356,45 @@ class ParentService {
     const slotAssessments = dailyAssessments.map((da) => {
       const aDate = da.assessment_date ? new Date(da.assessment_date) : null;
       const pad = (n) => String(n).padStart(2, '0');
-      const isoDate = aDate ? `${aDate.getFullYear()}-${pad(aDate.getMonth() + 1)}-${pad(aDate.getDate())}` : null;
+      const isoDate = aDate
+        ? `${aDate.getFullYear()}-${pad(aDate.getMonth() + 1)}-${pad(aDate.getDate())}`
+        : null;
       const dateFormatted = aDate ? `${pad(aDate.getDate())}/${pad(aDate.getMonth() + 1)}` : null;
+      const resolvedRoutineSlot =
+        da.sub_theme_activity?.routine_slot || da.activity?.routine_slot || 'DIRECTED_STUDY';
 
       return {
         id: da.public_id,
+        slotId: da.sub_theme_activity_id ? da.sub_theme_activity_id.toString() : null,
         date: aDate ? aDate.toLocaleDateString('vi-VN') : null,
         dateFormatted,
         isoDate,
         rawDate: da.assessment_date,
-        routineSlot: da.activity?.routine_slot || 'DIRECTED_STUDY',
+        routineSlot: resolvedRoutineSlot,
         slotName:
-          da.activity?.routine_slot === 'ARRIVAL_PLAY'
+          resolvedRoutineSlot === 'ARRIVAL_PLAY'
             ? 'Đón trẻ & Thể dục sáng'
-            : da.activity?.routine_slot === 'DIRECTED_STUDY'
-              ? 'Hoạt động học có chủ đích'
-              : da.activity?.routine_slot === 'CORNER_PLAY'
-                ? 'Hoạt động chơi góc'
-                : da.activity?.routine_slot === 'OUTDOOR_PLAY'
-                  ? 'Chơi ngoài trời'
-                  : da.activity?.routine_slot === 'HYGIENE_MEAL_SLEEP'
-                    ? 'Ăn trưa & Giấc ngủ'
-                    : da.activity?.routine_slot === 'AFTERNOON_ACTIVITY'
-                      ? 'Sinh hoạt chiều'
-                      : 'Hoạt động trong ngày',
+            : resolvedRoutineSlot === 'MORNING_EXERCISE'
+              ? 'Thể dục sáng'
+              : resolvedRoutineSlot === 'DIRECTED_STUDY'
+                ? 'Hoạt động học có chủ đích'
+                : resolvedRoutineSlot === 'CORNER_PLAY'
+                  ? 'Hoạt động chơi góc'
+                  : resolvedRoutineSlot === 'OUTDOOR_PLAY'
+                    ? 'Chơi ngoài trời'
+                    : resolvedRoutineSlot === 'HYGIENE_MEAL_SLEEP'
+                      ? 'Ăn trưa & Giấc ngủ'
+                      : resolvedRoutineSlot === 'AFTERNOON_ACTIVITY'
+                        ? 'Sinh hoạt chiều'
+                        : resolvedRoutineSlot === 'RETURN_CHILD'
+                          ? 'Trả trẻ'
+                          : 'Hoạt động trong ngày',
         activityTitle: da.activity?.title || 'Hoạt động giáo dục',
         goalTitle: da.activity?.content?.goal?.title || 'Phát triển kỹ năng theo lứa tuổi',
         domain: da.activity?.content?.goal?.domain || 'COGNITIVE',
         status: da.status,
         statusLabel:
-          da.status === 'EXCELLENT'
+          da.status === 'OUTSTANDING' || da.status === 'EXCELLENT'
             ? 'Xuất sắc'
             : da.status === 'ACHIEVED'
               ? 'Đạt'
@@ -2239,7 +2402,7 @@ class ParentService {
                 ? 'Cần rèn thêm'
                 : 'Chờ đánh giá',
         statusColor:
-          da.status === 'EXCELLENT'
+          da.status === 'OUTSTANDING' || da.status === 'EXCELLENT'
             ? 'emerald'
             : da.status === 'ACHIEVED'
               ? 'blue'
@@ -2296,10 +2459,16 @@ class ParentService {
         date: new Date(a.date).toLocaleDateString('vi-VN'),
         rawDate: a.date,
         checkInTime: a.check_in_time
-          ? new Date(a.check_in_time).toLocaleTimeString('vi-VN', { hour: '2-digit', minute: '2-digit' })
+          ? new Date(a.check_in_time).toLocaleTimeString('vi-VN', {
+              hour: '2-digit',
+              minute: '2-digit',
+            })
           : null,
         checkOutTime: a.check_out_time
-          ? new Date(a.check_out_time).toLocaleTimeString('vi-VN', { hour: '2-digit', minute: '2-digit' })
+          ? new Date(a.check_out_time).toLocaleTimeString('vi-VN', {
+              hour: '2-digit',
+              minute: '2-digit',
+            })
           : '16:45',
         pickupPersonName: a.pickup_person_name || 'Phụ huynh',
         pickupRelationship: a.pickup_relationship || 'Gia đình',
@@ -2451,8 +2620,7 @@ class ParentService {
     if (!assessment) {
       // Upsert / Create monthly assessment record so parent feedback is persisted cleanly
       const activeEnr =
-        student.student_enrollments?.find((e) => !e.left_at) ||
-        student.student_enrollments?.[0];
+        student.student_enrollments?.find((e) => !e.left_at) || student.student_enrollments?.[0];
       const classId = activeEnr?.class_id;
       if (!classId) {
         throw NotFound('Không tìm thấy lớp học của học sinh.');
@@ -2491,8 +2659,7 @@ class ParentService {
     (async () => {
       try {
         const activeEnr =
-          student.student_enrollments?.find((e) => !e.left_at) ||
-          student.student_enrollments?.[0];
+          student.student_enrollments?.find((e) => !e.left_at) || student.student_enrollments?.[0];
         const classId = assessment.class_id || activeEnr?.class_id;
         if (classId) {
           const teacherAccountIds = await notificationService.getClassTeacherAccountIds(classId);
@@ -2513,7 +2680,10 @@ class ParentService {
           }
         }
       } catch (e) {
-        logger.warn({ error: e.message }, 'Failed to emit notification for parent monthly feedback');
+        logger.warn(
+          { error: e.message },
+          'Failed to emit notification for parent monthly feedback',
+        );
       }
     })();
 
@@ -2607,8 +2777,7 @@ class ParentService {
     const siblings = await this._getSiblingStudents(student);
 
     const activeEnrollment =
-      student.student_enrollments?.find((e) => !e.left_at) ||
-      student.student_enrollments?.[0];
+      student.student_enrollments?.find((e) => !e.left_at) || student.student_enrollments?.[0];
 
     if (!activeEnrollment || !activeEnrollment.class) {
       return {
@@ -2724,7 +2893,9 @@ class ParentService {
     const curParents = currentStudent.parents || [];
     const targetParents = targetStudent.parents || [];
 
-    let bestParent = curParents.find((p) => p.phone || p.citizen_id) || targetParents.find((p) => p.phone || p.citizen_id);
+    let bestParent =
+      curParents.find((p) => p.phone || p.citizen_id) ||
+      targetParents.find((p) => p.phone || p.citizen_id);
     if (!bestParent) {
       bestParent = {
         full_name: 'Phụ huynh ' + currentStudent.full_name,
@@ -2751,7 +2922,9 @@ class ParentService {
     const matchingInTarget = targetParents.find(
       (p) =>
         (bestParent.citizen_id && p.citizen_id === bestParent.citizen_id) ||
-        (bestParent.phone && p.phone === bestParent.phone && p.full_name?.toLowerCase() === bestParent.full_name?.toLowerCase())
+        (bestParent.phone &&
+          p.phone === bestParent.phone &&
+          p.full_name?.toLowerCase() === bestParent.full_name?.toLowerCase()),
     );
 
     if (!matchingInTarget) {
@@ -2854,7 +3027,7 @@ class ParentService {
         s.id === studentId ||
         s.studentCode === studentId ||
         s.username === studentId ||
-        String(s.studentId) === studentId
+        String(s.studentId) === studentId,
     );
 
     if (!matchedSibling) {
@@ -2863,10 +3036,7 @@ class ParentService {
 
     const targetStudent = await prisma.student.findFirst({
       where: {
-        OR: [
-          { public_id: matchedSibling.id },
-          { student_code: matchedSibling.studentCode },
-        ],
+        OR: [{ public_id: matchedSibling.id }, { student_code: matchedSibling.studentCode }],
         deleted_at: null,
       },
       include: {

@@ -15,7 +15,9 @@ export class ClassExportService {
    * Helper tìm class theo ID hoặc Public ID
    */
   async _resolveClass(id) {
-    const isUuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(String(id).trim());
+    const isUuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(
+      String(id).trim(),
+    );
     return prisma.class.findFirst({
       where: {
         OR: [
@@ -52,7 +54,9 @@ export class ClassExportService {
     const where = { deleted_at: null };
 
     if (schoolYearId) {
-      const isUuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(String(schoolYearId).trim());
+      const isUuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(
+        String(schoolYearId).trim(),
+      );
       where.OR = [
         isUuid ? { school_year: { public_id: schoolYearId } } : undefined,
         /^\d+$/.test(schoolYearId) ? { school_year_id: BigInt(schoolYearId) } : undefined,
@@ -107,8 +111,12 @@ export class ClassExportService {
     classes.forEach((cls, idx) => {
       const teachers = cls.teacher_classes.map((tc) => tc.teacher.full_name).join(', ');
       const totalStudents = cls.student_enrollments.length;
-      const maleStudents = cls.student_enrollments.filter((se) => se.student.gender === 'MALE').length;
-      const femaleStudents = cls.student_enrollments.filter((se) => se.student.gender === 'FEMALE').length;
+      const maleStudents = cls.student_enrollments.filter(
+        (se) => se.student.gender === 'MALE',
+      ).length;
+      const femaleStudents = cls.student_enrollments.filter(
+        (se) => se.student.gender === 'FEMALE',
+      ).length;
 
       worksheet.addRow([
         idx + 1,
@@ -209,7 +217,9 @@ export class ClassExportService {
     const teachers = cls.teacher_classes.map((tc) => tc.teacher.full_name).join(', ');
     const totalStudents = cls.student_enrollments.length;
     const maleCount = cls.student_enrollments.filter((se) => se.student.gender === 'MALE').length;
-    const femaleCount = cls.student_enrollments.filter((se) => se.student.gender === 'FEMALE').length;
+    const femaleCount = cls.student_enrollments.filter(
+      (se) => se.student.gender === 'FEMALE',
+    ).length;
 
     const rowsHtml = cls.student_enrollments
       .map((se, idx) => {
@@ -220,11 +230,15 @@ export class ClassExportService {
         const parentsText = [
           p1 ? p1.full_name : '',
           p2 ? `<small style="color: #666;">${p2.full_name}</small>` : '',
-        ].filter(Boolean).join('<br>');
+        ]
+          .filter(Boolean)
+          .join('<br>');
         const phonesText = [
           p1 ? p1.phone : '',
           p2 ? `<small style="color: #666;">${p2.phone}</small>` : '',
-        ].filter(Boolean).join('<br>');
+        ]
+          .filter(Boolean)
+          .join('<br>');
 
         return `
         <tr>

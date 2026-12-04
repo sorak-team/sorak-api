@@ -41,7 +41,12 @@ const uploadExcel = multer({
 // ==========================================
 
 // Tải file mẫu nhập học sinh
-router.get('/import/template', authMiddleware, requireRoles('PRINCIPAL_BGH', 'ADMIN_BGH'), asyncHandler(getImportTemplate));
+router.get(
+  '/import/template',
+  authMiddleware,
+  requireRoles('PRINCIPAL_BGH', 'ADMIN_BGH'),
+  asyncHandler(getImportTemplate),
+);
 
 // Xem trước dữ liệu và kiểm tra lỗi từ file Excel
 router.post(
