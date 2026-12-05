@@ -28,7 +28,11 @@ class GoodBehaviorController {
     try {
       const classId = req.params.classId || req.query.classId;
       const { month, year } = req.query;
-      const buffer = await goodBehaviorExportService.exportGoodBehaviorExcel({ classId, month, year });
+      const buffer = await goodBehaviorExportService.exportGoodBehaviorExcel({
+        classId,
+        month,
+        year,
+      });
       const filename = `So_Be_Ngoan_Thang_${month || 10}_${year || 2026}.xlsx`;
       res.setHeader(
         'Content-Type',

@@ -16,7 +16,12 @@ class AssessmentController {
     try {
       const { classId } = req.params;
       const { slotId, activityId, date } = req.query;
-      const data = await assessmentService.getSlotAssessmentRecords({ classId, slotId, activityId, date });
+      const data = await assessmentService.getSlotAssessmentRecords({
+        classId,
+        slotId,
+        activityId,
+        date,
+      });
       res.success(data);
     } catch (err) {
       next(err);

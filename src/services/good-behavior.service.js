@@ -69,11 +69,16 @@ class GoodBehaviorService {
       weekEnd = new Date(Date.UTC(Number(y), Number(m) - 1, Number(d), 23, 59, 59, 999));
     }
 
+    const isClassYearEnded =
+      targetClass.school_year?.status === 'COMPLETED' ||
+      targetClass.school_year?.status === 'ENDED';
+
     // 2. Fetch enrolled students
     const enrollments = await prisma.studentEnrollment.findMany({
       where: {
         class_id: targetClass.class_id,
         student: { deleted_at: null },
+        status: { in: ['ENROLLED', 'COMPLETED'] },
       },
       include: {
         student: true,
@@ -82,6 +87,7 @@ class GoodBehaviorService {
     });
 
     const activeEnrollments = enrollments.filter((enr) => {
+      if (isClassYearEnded) return true;
       if (weekEnd) {
         if (enr.enrolled_at) {
           const enrDate = new Date(enr.enrolled_at);
@@ -95,12 +101,22 @@ class GoodBehaviorService {
       return true;
     });
 
-    // 3. Fetch monthly assessments for Month 10 / 2026
+    // 3. Fetch monthly assessments for target month/year
+    let syStartYear = 2026;
+    if (targetClass.school_year?.start_date) {
+      syStartYear = new Date(targetClass.school_year.start_date).getUTCFullYear();
+    } else if (targetClass.school_year?.name) {
+      const m = String(targetClass.school_year.name).match(/(\d{4})/);
+      if (m) syStartYear = parseInt(m[1], 10);
+    }
+    const targetMonth = weekEnd ? weekEnd.getUTCMonth() + 1 : 10;
+    const targetYear = weekEnd ? weekEnd.getUTCFullYear() : syStartYear;
+
     const monthlyRecords = await prisma.monthlyAssessment.findMany({
       where: {
         class_id: targetClass.class_id,
-        month: 10,
-        year: 2026,
+        month: targetMonth,
+        year: targetYear,
       },
     });
 
@@ -178,11 +194,21 @@ class GoodBehaviorService {
         const comment = rec.comment || 'Con đạt phiếu bé ngoan';
         const stars = Number(rec.starRating) || 3;
 
+        const recMonth = rec.month ? Number(rec.month) : 10;
+        let defaultYear = 2026;
+        if (targetClass.school_year?.start_date) {
+          defaultYear = new Date(targetClass.school_year.start_date).getUTCFullYear();
+        } else if (targetClass.school_year?.name) {
+          const m = String(targetClass.school_year.name).match(/(\d{4})/);
+          if (m) defaultYear = parseInt(m[1], 10);
+        }
+        const recYear = rec.year ? Number(rec.year) : defaultYear;
+
         const existing = await prisma.monthlyAssessment.findFirst({
           where: {
             student_id: sId,
-            month: 10,
-            year: 2026,
+            month: recMonth,
+            year: recYear,
           },
         });
 
@@ -200,8 +226,8 @@ class GoodBehaviorService {
             data: {
               student_id: sId,
               class_id: cId,
-              month: 10,
-              year: 2026,
+              month: recMonth,
+              year: recYear,
               roses_count: stars,
               teacher_notes: comment,
               evaluated_by: 40n,
