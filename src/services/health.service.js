@@ -82,7 +82,14 @@ class HealthService {
       }
     }
 
-    const targetDateStr = date || new Date().toISOString().slice(0, 10);
+    const isClassYearEnded =
+      targetClass.school_year?.status === 'COMPLETED' ||
+      targetClass.school_year?.status === 'ENDED';
+    const targetDateStr =
+      date ||
+      (isClassYearEnded && targetClass.school_year?.start_date
+        ? new Date(targetClass.school_year.start_date).toISOString().slice(0, 10)
+        : new Date().toISOString().slice(0, 10));
     const targetDateStart = new Date(`${targetDateStr}T00:00:00.000Z`);
     const targetDateEnd = new Date(`${targetDateStr}T23:59:59.999Z`);
 
@@ -91,8 +98,8 @@ class HealthService {
       where: {
         class_id: targetClass.class_id,
         student: { deleted_at: null },
-        status: 'ENROLLED',
-        left_at: null,
+        status: { in: ['ENROLLED', 'COMPLETED'] },
+        ...(isClassYearEnded ? {} : { left_at: null }),
       },
       include: {
         student: true,
@@ -106,7 +113,7 @@ class HealthService {
         date: { gte: targetDateStart, lte: targetDateEnd },
         deleted_at: null,
       },
-      select: { student_id: true, status: true, notes: true, absence_reason: true },
+      select: { student_id: true, status: true, notes: true },
     });
     const existingAttMap = new Map();
     existingAtts.forEach((a) => {
@@ -116,41 +123,49 @@ class HealthService {
 
     const enrollments = [];
     for (const enr of rawEnrollments) {
-      const sId = enr.student_id.toString();
-      if (existingAttSet.has(sId)) {
+      if (isClassYearEnded) {
         enrollments.push(enr);
         continue;
       }
-      if (enr.enrolled_at) {
-        if (new Date(enr.enrolled_at) <= targetDateEnd) {
-          enrollments.push(enr);
-        }
-        continue;
-      }
-      const inOtherClass = await prisma.studentEnrollment.findFirst({
-        where: {
-          student_id: enr.student_id,
-          class_id: { not: targetClass.class_id },
-          enrolled_at: { lte: targetDateEnd },
-          OR: [
-            { left_at: null },
-            { left_at: { gt: targetDateStart } },
-          ],
-        },
-      });
-      if (!inOtherClass) {
-        enrollments.push(enr);
-      }
+      enrollments.push(enr);
     }
 
     // 3. Fetch latest health assessments for enrolled students
     const studentIds = enrollments.map((e) => e.student_id);
-    const healthAssessments = await prisma.healthAssessment.findMany({
-      where: {
-        student_id: { in: studentIds },
-        deleted_at: null,
-      },
-      orderBy: { assessment_date: 'desc' },
+    const [healthAssessments, allHealthEnrollments] = await Promise.all([
+      prisma.healthAssessment.findMany({
+        where: {
+          student_id: { in: studentIds },
+          ...(date ? { assessment_date: { lte: targetDateEnd } } : {}),
+          deleted_at: null,
+        },
+        include: {
+          recorder: {
+            select: {
+              username: true,
+              teacher: { select: { full_name: true } },
+            },
+          },
+        },
+        orderBy: { assessment_date: 'desc' },
+      }),
+      prisma.studentEnrollment.findMany({
+        where: {
+          student_id: { in: studentIds },
+          class: {
+            school_year_id: targetClass.school_year_id || undefined,
+          },
+        },
+        include: { class: { select: { class_id: true, name: true } } },
+        orderBy: { enrolled_at: 'desc' },
+      }),
+    ]);
+
+    const healthEnrollMap = new Map();
+    allHealthEnrollments.forEach((se) => {
+      const k = se.student_id.toString();
+      if (!healthEnrollMap.has(k)) healthEnrollMap.set(k, []);
+      healthEnrollMap.get(k).push(se);
     });
 
     const latestHealthMap = new Map();
@@ -168,7 +183,7 @@ class HealthService {
 
       const heightVal = h ? Number(h.height) : 85.0;
       const weightVal = h ? Number(h.weight) : 12.0;
-      const bmiVal = h ? Number(h.bmi) : Number((weightVal / ((heightVal / 100) ** 2)).toFixed(2));
+      const bmiVal = h ? Number(h.bmi) : Number((weightVal / (heightVal / 100) ** 2).toFixed(2));
       const evaluation = getClassificationFromZScores({
         heightZ: h?.height_for_age_zscore,
         weightZ: h?.weight_for_age_zscore,
@@ -178,9 +193,27 @@ class HealthService {
 
       const att = existingAttMap.get(st.student_id.toString());
       const isAbsent = att
-        ? att.status === 'EXCUSED_ABSENCE' || att.status === 'UNEXCUSED_ABSENCE' || att.status === 'ABSENT'
+        ? att.status === 'EXCUSED_ABSENCE' ||
+          att.status === 'UNEXCUSED_ABSENCE' ||
+          att.status === 'ABSENT'
         : false;
       const attStatus = att ? att.status : 'PRESENT';
+
+      const stEnrs = healthEnrollMap.get(st.student_id.toString()) || [];
+      const hDate = h?.assessment_date ? new Date(h.assessment_date) : null;
+      const matchedHealthEnr = hDate
+        ? stEnrs.find((se) => {
+            const eD = se.enrolled_at ? new Date(se.enrolled_at) : null;
+            const lD = se.left_at ? new Date(se.left_at) : null;
+            return (!eD || hDate >= eD) && (!lD || hDate < lD);
+          })
+        : null;
+      const recordedInClassName = matchedHealthEnr?.class?.name || null;
+      const isHealthFromOldClass = Boolean(
+        matchedHealthEnr?.class?.class_id &&
+        matchedHealthEnr.class.class_id !== targetClass.class_id,
+      );
+      const recordedByName = h?.recorder?.teacher?.full_name || h?.recorder?.username || null;
 
       return {
         id: st.public_id || st.student_id.toString(),
@@ -198,6 +231,9 @@ class HealthService {
         classificationStatus: evaluation.status,
         note: h?.notes || 'Thể lực tốt, tăng trưởng chuẩn WHO',
         assessmentDate: h?.assessment_date || null,
+        recordedByName,
+        recordedInClassName,
+        isFromOldClass: isHealthFromOldClass,
         zscores: {
           heightForAge: h?.height_for_age_zscore ? Number(h.height_for_age_zscore) : null,
           weightForAge: h?.weight_for_age_zscore ? Number(h.weight_for_age_zscore) : null,
@@ -215,10 +251,7 @@ class HealthService {
         activity: true,
         sub_theme: true,
       },
-      orderBy: [
-        { scheduled_date: 'asc' },
-        { order_index: 'asc' },
-      ],
+      orderBy: [{ scheduled_date: 'asc' }, { order_index: 'asc' }],
     });
 
     const dayKeyMap = {
@@ -289,7 +322,9 @@ class HealthService {
    */
   async saveHealthRecords({ classId, date, records, recordedBy, userRole }) {
     if (userRole === 'PRINCIPAL_BGH' || userRole === 'PRINCIPAL') {
-      throw new Forbidden('Ban Giám Hiệu không được phép trực tiếp nhập hoặc ghi nhận chỉ số sức khỏe học sinh.');
+      throw new Forbidden(
+        'Ban Giám Hiệu không được phép trực tiếp nhập hoặc ghi nhận chỉ số sức khỏe học sinh.',
+      );
     }
 
     const targetDateStr = date || new Date().toISOString().slice(0, 10);
@@ -309,15 +344,17 @@ class HealthService {
             select: { account_id: true, role: true },
           })
         : /^\d+$/.test(str)
-        ? await prisma.account.findFirst({
-            where: { account_id: BigInt(str), deleted_at: null },
-            select: { account_id: true, role: true },
-          })
-        : null;
+          ? await prisma.account.findFirst({
+              where: { account_id: BigInt(str), deleted_at: null },
+              select: { account_id: true, role: true },
+            })
+          : null;
 
       if (acc) {
         if (acc.role === 'PRINCIPAL_BGH' || acc.role === 'PRINCIPAL') {
-          throw new Forbidden('Ban Giám Hiệu không được phép trực tiếp nhập hoặc ghi nhận chỉ số sức khỏe học sinh.');
+          throw new Forbidden(
+            'Ban Giám Hiệu không được phép trực tiếp nhập hoặc ghi nhận chỉ số sức khỏe học sinh.',
+          );
         }
         recorderId = acc.account_id;
       }
@@ -343,7 +380,7 @@ class HealthService {
           rec.status === 'EXCUSED_ABSENCE' ||
           rec.status === 'UNEXCUSED_ABSENCE' ||
           rec.rawStatus === 'EXCUSED_ABSENCE' ||
-          rec.rawStatus === 'UNEXCUSED_ABSENCE'
+          rec.rawStatus === 'UNEXCUSED_ABSENCE',
         );
 
         const rawHeight =
@@ -387,16 +424,20 @@ class HealthService {
 
         // Với học sinh có khám, kiểm tra giới hạn chiều cao & cân nặng
         if (rawHeight <= 0 || rawHeight > 150) {
-          throw new BadRequest(`Chiều cao phải lớn hơn 0 và không vượt quá 150 cm (${student.full_name})`);
+          throw new BadRequest(
+            `Chiều cao phải lớn hơn 0 và không vượt quá 150 cm (${student.full_name})`,
+          );
         }
         if (rawWeight <= 0 || rawWeight > 50) {
-          throw new BadRequest(`Cân nặng phải lớn hơn 0 và không vượt quá 50 kg (${student.full_name})`);
+          throw new BadRequest(
+            `Cân nặng phải lớn hơn 0 và không vượt quá 50 kg (${student.full_name})`,
+          );
         }
 
         const height = rawHeight;
         const weight = rawWeight;
         const note = rec.note || rec.notes || null;
-        const fallbackBmi = Number((weight / ((height / 100) ** 2)).toFixed(2));
+        const fallbackBmi = Number((weight / (height / 100) ** 2).toFixed(2));
         const whoRes = await calculateWhoAssessment({
           gender: student.gender,
           dateOfBirth: student.date_of_birth,
@@ -675,14 +716,28 @@ class HealthService {
           pattern: 'solid',
           fgColor: { argb: 'FFFEE2E2' },
         };
-        row.getCell(16).font = { name: 'Segoe UI', size: 10, bold: true, color: { argb: 'FFB91C1C' } };
-      } else if (statusColor === 'MODERATE' || statusColor === 'UNDERWEIGHT' || statusColor === 'RISK_OVERWEIGHT') {
+        row.getCell(16).font = {
+          name: 'Segoe UI',
+          size: 10,
+          bold: true,
+          color: { argb: 'FFB91C1C' },
+        };
+      } else if (
+        statusColor === 'MODERATE' ||
+        statusColor === 'UNDERWEIGHT' ||
+        statusColor === 'RISK_OVERWEIGHT'
+      ) {
         row.getCell(16).fill = {
           type: 'pattern',
           pattern: 'solid',
           fgColor: { argb: 'FFFEF3C7' },
         };
-        row.getCell(16).font = { name: 'Segoe UI', size: 10, bold: true, color: { argb: 'FFB45309' } };
+        row.getCell(16).font = {
+          name: 'Segoe UI',
+          size: 10,
+          bold: true,
+          color: { argb: 'FFB45309' },
+        };
       }
     });
 
@@ -732,7 +787,8 @@ class HealthService {
       },
     });
 
-    const activeEnrollment = fullStudent.student_enrollments.find((e) => !e.left_at) || fullStudent.student_enrollments[0];
+    const activeEnrollment =
+      fullStudent.student_enrollments.find((e) => !e.left_at) || fullStudent.student_enrollments[0];
     const targetClass = activeEnrollment?.class;
     const schoolYearName = targetClass?.school_year?.name || '2026–2027';
 
@@ -754,11 +810,39 @@ class HealthService {
 
     const infoRows = [
       ['Mã học sinh:', fullStudent.student_code, '', 'Họ và tên:', fullStudent.full_name, ''],
-      ['Ngày sinh:', fullStudent.date_of_birth ? formatDateDMY(fullStudent.date_of_birth) : '', '', 'Giới tính:', fullStudent.gender === 'MALE' ? 'Nam' : 'Nữ', ''],
+      [
+        'Ngày sinh:',
+        fullStudent.date_of_birth ? formatDateDMY(fullStudent.date_of_birth) : '',
+        '',
+        'Giới tính:',
+        fullStudent.gender === 'MALE' ? 'Nam' : 'Nữ',
+        '',
+      ],
       ['Lớp học:', targetClass?.name || 'Chưa xếp lớp', '', 'Năm học:', schoolYearName, ''],
-      ['Dân tộc:', fullStudent.ethnic || 'Kinh', '', 'Quốc tịch:', fullStudent.nationality || 'Việt Nam', ''],
-      ['Nơi sinh:', fullStudent.place_of_birth || '—', '', 'Hộ khẩu:', fullStudent.permanent_residence || '—', ''],
-      ['Ghi chú dị ứng:', fullStudent.allergy_notes || 'Không có', '', 'Tiền sử bệnh lý:', fullStudent.medical_notes || 'Bình thường', ''],
+      [
+        'Dân tộc:',
+        fullStudent.ethnic || 'Kinh',
+        '',
+        'Quốc tịch:',
+        fullStudent.nationality || 'Việt Nam',
+        '',
+      ],
+      [
+        'Nơi sinh:',
+        fullStudent.place_of_birth || '—',
+        '',
+        'Hộ khẩu:',
+        fullStudent.permanent_residence || '—',
+        '',
+      ],
+      [
+        'Ghi chú dị ứng:',
+        fullStudent.allergy_notes || 'Không có',
+        '',
+        'Tiền sử bệnh lý:',
+        fullStudent.medical_notes || 'Bình thường',
+        '',
+      ],
     ];
 
     infoRows.forEach((r) => {
@@ -771,7 +855,12 @@ class HealthService {
 
     ws1.addRow([]);
     const parentHeader = ws1.addRow(['THÔNG TIN PHỤ HUYNH LIÊN HỆ', '', '', '', '', '']);
-    parentHeader.getCell(1).font = { name: 'Segoe UI', size: 11, bold: true, color: { argb: 'FF1E40AF' } };
+    parentHeader.getCell(1).font = {
+      name: 'Segoe UI',
+      size: 11,
+      bold: true,
+      color: { argb: 'FF1E40AF' },
+    };
 
     (fullStudent.parents || []).forEach((p, idx) => {
       const pRow = ws1.addRow([
@@ -782,8 +871,18 @@ class HealthService {
         p.phone || '—',
         '',
       ]);
-      pRow.getCell(1).font = { name: 'Segoe UI', size: 10, bold: true, color: { argb: 'FF334155' } };
-      pRow.getCell(4).font = { name: 'Segoe UI', size: 10, bold: true, color: { argb: 'FF334155' } };
+      pRow.getCell(1).font = {
+        name: 'Segoe UI',
+        size: 10,
+        bold: true,
+        color: { argb: 'FF334155' },
+      };
+      pRow.getCell(4).font = {
+        name: 'Segoe UI',
+        size: 10,
+        bold: true,
+        color: { argb: 'FF334155' },
+      };
     });
 
     autoFitColumns(ws1);
@@ -816,11 +915,12 @@ class HealthService {
     fullStudent.health_assessments.forEach((h, idx) => {
       const hVal = Number(h.height);
       const wVal = Number(h.weight);
-      const bmiVal = Number(h.bmi) || Number((wVal / ((hVal / 100) ** 2)).toFixed(2));
+      const bmiVal = Number(h.bmi) || Number((wVal / (hVal / 100) ** 2).toFixed(2));
 
       let ageInMonths = '—';
       if (fullStudent.date_of_birth && h.assessment_date) {
-        const diffMs = new Date(h.assessment_date).getTime() - new Date(fullStudent.date_of_birth).getTime();
+        const diffMs =
+          new Date(h.assessment_date).getTime() - new Date(fullStudent.date_of_birth).getTime();
         ageInMonths = (diffMs / (86400000 * 30.4375)).toFixed(1);
       }
 
@@ -911,10 +1011,20 @@ class HealthService {
 
       if (evaluation.status === 'SEVERE') {
         row.getCell(9).fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFFEE2E2' } };
-        row.getCell(9).font = { name: 'Segoe UI', size: 10, bold: true, color: { argb: 'FFB91C1C' } };
+        row.getCell(9).font = {
+          name: 'Segoe UI',
+          size: 10,
+          bold: true,
+          color: { argb: 'FFB91C1C' },
+        };
       } else if (['MODERATE', 'UNDERWEIGHT', 'RISK_OVERWEIGHT'].includes(evaluation.status)) {
         row.getCell(9).fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFFEF3C7' } };
-        row.getCell(9).font = { name: 'Segoe UI', size: 10, bold: true, color: { argb: 'FFB45309' } };
+        row.getCell(9).font = {
+          name: 'Segoe UI',
+          size: 10,
+          bold: true,
+          color: { argb: 'FFB45309' },
+        };
       }
     });
 

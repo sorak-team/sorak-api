@@ -50,7 +50,8 @@ export class StatisticsExportService {
     // ========================================================================
     addSchoolHeaderBanner(sheet1, {
       title: 'BẢNG THỐNG KÊ SĨ SỐ HỌC SINH VÀ CHỈ SỐ TOÀN TRƯỜNG',
-      subtitle: 'Quy mô phân bổ học sinh theo tháng và biến động sĩ số (Quy chuẩn: Nữ / Tổng số trẻ)',
+      subtitle:
+        'Quy mô phân bổ học sinh theo tháng và biến động sĩ số (Quy chuẩn: Nữ / Tổng số trẻ)',
       schoolYearName: yearName,
       totalCols: 13,
     });
@@ -186,7 +187,10 @@ export class StatisticsExportService {
     totalRow.font = { name: 'Segoe UI', size: 10.5, bold: true, color: { argb: 'FF1E40AF' } };
     totalRow.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFEBF5FF' } };
     for (let c = 1; c <= 13; c++) {
-      totalRow.getCell(c).alignment = { horizontal: c <= 4 ? 'left' : 'center', vertical: 'middle' };
+      totalRow.getCell(c).alignment = {
+        horizontal: c <= 4 ? 'left' : 'center',
+        vertical: 'middle',
+      };
       totalRow.getCell(c).border = {
         top: { style: 'thin', color: { argb: 'FF93C5FD' } },
         bottom: { style: 'thin', color: { argb: 'FF93C5FD' } },
@@ -272,7 +276,11 @@ export class StatisticsExportService {
     planSummaryRow.font = { name: 'Segoe UI', size: 10, bold: true, color: { argb: 'FF1E40AF' } };
     for (let c = 1; c <= 11; c++) {
       planSummaryRow.getCell(c).alignment = { horizontal: 'center', vertical: 'middle' };
-      planSummaryRow.getCell(c).fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFEBF5FF' } };
+      planSummaryRow.getCell(c).fill = {
+        type: 'pattern',
+        pattern: 'solid',
+        fgColor: { argb: 'FFEBF5FF' },
+      };
       planSummaryRow.getCell(c).border = {
         top: { style: 'thin', color: { argb: 'FF93C5FD' } },
         bottom: { style: 'thin', color: { argb: 'FF93C5FD' } },
@@ -308,7 +316,12 @@ export class StatisticsExportService {
       const row = sheet2.getRow(rowIdx2++);
       const totalP = cls.totalPlannedThemes || cls.totalPlans || 0;
       const appP = cls.approved || 0;
-      const rate = cls.completionRate !== undefined ? cls.completionRate : totalP > 0 ? Math.round((appP / totalP) * 100) : 0;
+      const rate =
+        cls.completionRate !== undefined
+          ? cls.completionRate
+          : totalP > 0
+            ? Math.round((appP / totalP) * 100)
+            : 0;
 
       row.values = [
         idx + 1,
@@ -355,7 +368,10 @@ export class StatisticsExportService {
     totalPlanRow.font = { name: 'Segoe UI', size: 10.5, bold: true, color: { argb: 'FF1E40AF' } };
     totalPlanRow.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFEBF5FF' } };
     for (let c = 1; c <= 11; c++) {
-      totalPlanRow.getCell(c).alignment = { horizontal: c <= 4 ? 'left' : 'center', vertical: 'middle' };
+      totalPlanRow.getCell(c).alignment = {
+        horizontal: c <= 4 ? 'left' : 'center',
+        vertical: 'middle',
+      };
       totalPlanRow.getCell(c).border = {
         top: { style: 'thin', color: { argb: 'FF93C5FD' } },
         bottom: { style: 'thin', color: { argb: 'FF93C5FD' } },
@@ -405,7 +421,8 @@ export class StatisticsExportService {
       `${
         (assessmentStatistics?.totalDailyAssessments || 0) > 0
           ? Math.round(
-              (((assessmentStatistics?.achievedCount || 0) + (assessmentStatistics?.outstandingCount || 0)) /
+              (((assessmentStatistics?.achievedCount || 0) +
+                (assessmentStatistics?.outstandingCount || 0)) /
                 assessmentStatistics.totalDailyAssessments) *
                 100,
             )
@@ -418,7 +435,11 @@ export class StatisticsExportService {
     assessSummaryRow.font = { name: 'Segoe UI', size: 10, bold: true, color: { argb: 'FF0D9488' } };
     for (let c = 1; c <= 10; c++) {
       assessSummaryRow.getCell(c).alignment = { horizontal: 'center', vertical: 'middle' };
-      assessSummaryRow.getCell(c).fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFF0FDFA' } };
+      assessSummaryRow.getCell(c).fill = {
+        type: 'pattern',
+        pattern: 'solid',
+        fgColor: { argb: 'FFF0FDFA' },
+      };
       assessSummaryRow.getCell(c).border = {
         top: { style: 'thin', color: { argb: 'FF99F6E4' } },
         bottom: { style: 'thin', color: { argb: 'FF99F6E4' } },
@@ -512,7 +533,10 @@ export class StatisticsExportService {
     totalAssessRow.font = { name: 'Segoe UI', size: 10.5, bold: true, color: { argb: 'FF0D9488' } };
     totalAssessRow.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFF0FDFA' } };
     for (let c = 1; c <= 11; c++) {
-      totalAssessRow.getCell(c).alignment = { horizontal: c <= 4 ? 'left' : 'center', vertical: 'middle' };
+      totalAssessRow.getCell(c).alignment = {
+        horizontal: c <= 4 ? 'left' : 'center',
+        vertical: 'middle',
+      };
       totalAssessRow.getCell(c).border = {
         top: { style: 'thin', color: { argb: 'FF5EEAD4' } },
         bottom: { style: 'thin', color: { argb: 'FF5EEAD4' } },
@@ -564,7 +588,11 @@ export class StatisticsExportService {
     let rowIdx4 = 6;
     if (!childrenNeedingSupport || childrenNeedingSupport.length === 0) {
       const emptyRow = sheet4.getRow(rowIdx4++);
-      emptyRow.values = ['', '', 'Hiện tại toàn trường không có học sinh nào thuộc nhóm cần hỗ trợ đặc biệt.'];
+      emptyRow.values = [
+        '',
+        '',
+        'Hiện tại toàn trường không có học sinh nào thuộc nhóm cần hỗ trợ đặc biệt.',
+      ];
       sheet4.mergeCells(rowIdx4 - 1, 3, rowIdx4 - 1, 8);
       emptyRow.height = 32;
       emptyRow.font = { name: 'Segoe UI', size: 11, italic: true, color: { argb: 'FF065F46' } };
@@ -577,7 +605,11 @@ export class StatisticsExportService {
           st.studentCode || '',
           st.fullName,
           st.className,
-          st.gender === 'FEMALE' || st.gender === 'Nữ' || String(st.gender).toLowerCase() === 'female' ? 'Nữ' : 'Nam',
+          st.gender === 'FEMALE' ||
+          st.gender === 'Nữ' ||
+          String(st.gender).toLowerCase() === 'female'
+            ? 'Nữ'
+            : 'Nam',
           `${st.notAchievedCount}/${st.totalGoals} (${st.notAchievedPct}%)`,
           st.consecutiveNotAchieved > 0 ? `${st.consecutiveNotAchieved} mục tiêu` : '-',
           (st.reasons || []).join('; '),
@@ -649,7 +681,11 @@ export class StatisticsExportService {
           st.studentCode || '',
           st.fullName,
           st.className,
-          st.gender === 'FEMALE' || st.gender === 'Nữ' || String(st.gender).toLowerCase() === 'female' ? 'Nữ' : 'Nam',
+          st.gender === 'FEMALE' ||
+          st.gender === 'Nữ' ||
+          String(st.gender).toLowerCase() === 'female'
+            ? 'Nữ'
+            : 'Nam',
           `${st.outstandingCount}/${st.totalGoals}`,
           st.outstandingType || 'Xuất sắc & Vượt trội',
           (st.reasons || []).join('; '),
@@ -705,7 +741,7 @@ export class StatisticsExportService {
     headerRow6.height = 28;
 
     const domainEntries = Object.entries(assessmentStatistics?.byDomain || {}).filter(
-      ([key]) => key !== 'GENERAL'
+      ([key]) => key !== 'GENERAL',
     );
 
     let rowIdx6 = 6;
@@ -763,7 +799,10 @@ export class StatisticsExportService {
     totalDomainRow.font = { name: 'Segoe UI', size: 10.5, bold: true, color: { argb: 'FF0D9488' } };
     totalDomainRow.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFF0FDFA' } };
     for (let c = 1; c <= 7; c++) {
-      totalDomainRow.getCell(c).alignment = { horizontal: c <= 2 ? 'left' : 'center', vertical: 'middle' };
+      totalDomainRow.getCell(c).alignment = {
+        horizontal: c <= 2 ? 'left' : 'center',
+        vertical: 'middle',
+      };
       totalDomainRow.getCell(c).border = {
         top: { style: 'thin', color: { argb: 'FF5EEAD4' } },
         bottom: { style: 'thin', color: { argb: 'FF5EEAD4' } },

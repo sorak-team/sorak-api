@@ -22,7 +22,9 @@ class PlanningController {
     try {
       const userRole = String(req.user?.role || '').toUpperCase();
       if (userRole.includes('BGH') || userRole === 'ADMIN') {
-        throw new Forbidden('Chỉ giáo viên phụ trách lớp mới được tạo hoặc chỉnh sửa hoạt động giáo dục.');
+        throw new Forbidden(
+          'Chỉ giáo viên phụ trách lớp mới được tạo hoặc chỉnh sửa hoạt động giáo dục.',
+        );
       }
       const { classId } = req.params;
       const data = await planningService.saveEducationalActivity({
@@ -75,7 +77,18 @@ class PlanningController {
   async assignActivityToSlot(req, res, next) {
     try {
       const { classId } = req.params;
-      const { activityId, day, routineSlot, date, slotId, isAdd, weekId, subThemeId, orderIndex, order_index } = req.body;
+      const {
+        activityId,
+        day,
+        routineSlot,
+        date,
+        slotId,
+        isAdd,
+        weekId,
+        subThemeId,
+        orderIndex,
+        order_index,
+      } = req.body;
       const data = await planningService.assignActivityToSlot({
         classId,
         activityId,
@@ -221,7 +234,11 @@ class PlanningController {
     try {
       const { classId } = req.params;
       const { themeId } = req.query;
-      const data = await planningService.getThemePlanAppraisalPreview({ classId, themeId });
+      const data = await planningService.getThemePlanAppraisalPreview({
+        classId,
+        themeId,
+        userRole: req.user?.role,
+      });
       res.success(data);
     } catch (err) {
       next(err);
@@ -401,11 +418,11 @@ class PlanningController {
       });
       res.setHeader(
         'Content-Type',
-        'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
+        'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
       );
       res.setHeader(
         'Content-Disposition',
-        `attachment; filename="Ke_hoach_chu_de_${classId}_${themeId || 'all'}.xlsx"`
+        `attachment; filename="Ke_hoach_chu_de_${classId}_${themeId || 'all'}.xlsx"`,
       );
       return res.send(Buffer.from(buffer));
     } catch (err) {

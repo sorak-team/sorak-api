@@ -184,7 +184,8 @@ class AttendanceController {
     try {
       const classId = req.params.classId || req.query.classId || req.query.class_id;
       const { month, year, isFullYear } = req.query;
-      const shouldExportFullYear = isFullYear === 'true' || isFullYear === true || (!month && !year) || month === 'all';
+      const shouldExportFullYear =
+        isFullYear === 'true' || isFullYear === true || (!month && !year) || month === 'all';
       const buffer = await attendanceService.exportAttendanceExcel({
         classId,
         month,
@@ -198,10 +199,7 @@ class AttendanceController {
         'Content-Type',
         'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
       );
-      res.setHeader(
-        'Content-Disposition',
-        `attachment; filename="${filename}"`,
-      );
+      res.setHeader('Content-Disposition', `attachment; filename="${filename}"`);
       res.send(buffer);
     } catch (err) {
       next(err);

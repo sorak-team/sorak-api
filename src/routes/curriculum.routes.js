@@ -21,7 +21,11 @@ import {
 const router = Router();
 
 // Framework & Goals Export
-router.get('/framework/export/excel', authMiddleware, asyncHandler(exportEducationalFrameworkExcel));
+router.get(
+  '/framework/export/excel',
+  authMiddleware,
+  asyncHandler(exportEducationalFrameworkExcel),
+);
 router.get('/goals/export/excel', authMiddleware, asyncHandler(exportEducationalFrameworkExcel));
 
 // Themes endpoints
@@ -39,7 +43,6 @@ router.post('/goals/item', authMiddleware, asyncHandler(createGoal));
 router.put('/goals/item', authMiddleware, asyncHandler(updateGoal));
 router.delete('/goals/item', authMiddleware, asyncHandler(deleteGoal));
 router.post('/goals/ai-assistant', authMiddleware, asyncHandler(queryAiAssistant));
-
 
 // Goals endpoints
 

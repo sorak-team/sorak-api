@@ -44,7 +44,8 @@ export class GoodBehaviorExportService {
 
     const parsedMonth = parseInt(month, 10) || 10;
     const parsedYear = parseInt(year, 10) || 2026;
-    const teacherName = targetClass.teacher_classes?.[0]?.teacher?.full_name || 'Giáo viên phụ trách';
+    const teacherName =
+      targetClass.teacher_classes?.[0]?.teacher?.full_name || 'Giáo viên phụ trách';
     const schoolYearName = targetClass.school_year?.name || '2026-2027';
 
     // Lọc theo thời gian học sinh thực tế thuộc lớp trong tháng báo cáo (Thread #12)
@@ -52,15 +53,20 @@ export class GoodBehaviorExportService {
     const endOfMonth = new Date(parsedYear, parsedMonth, 0, 23, 59, 59, 999);
 
     // Lấy danh sách học sinh đang học trong tháng được khảo sát
+    const isClassYearEnded =
+      targetClass.school_year?.status === 'COMPLETED' ||
+      targetClass.school_year?.status === 'ENDED';
     const enrollments = await prisma.studentEnrollment.findMany({
       where: {
         class_id: targetClass.class_id,
         student: { deleted_at: null },
-        enrolled_at: { lte: endOfMonth },
-        OR: [
-          { left_at: null },
-          { left_at: { gte: startOfMonth } },
-        ],
+        status: { in: ['ENROLLED', 'COMPLETED'] },
+        ...(isClassYearEnded
+          ? {}
+          : {
+              enrolled_at: { lte: endOfMonth },
+              OR: [{ left_at: null }, { left_at: { gte: startOfMonth } }],
+            }),
       },
       include: {
         student: true,
@@ -114,13 +120,13 @@ export class GoodBehaviorExportService {
     enrollments.forEach((enr, idx) => {
       const st = enr.student;
       const ma = assessMap.get(st.student_id.toString());
-      const rCount = ma?.roses_count ?? (
+      const rCount =
+        ma?.roses_count ??
         (ma?.week_1_rose ? 1 : 0) +
-        (ma?.week_2_rose ? 1 : 0) +
-        (ma?.week_3_rose ? 1 : 0) +
-        (ma?.week_4_rose ? 1 : 0) +
-        (ma?.week_5_rose ? 1 : 0)
-      );
+          (ma?.week_2_rose ? 1 : 0) +
+          (ma?.week_3_rose ? 1 : 0) +
+          (ma?.week_4_rose ? 1 : 0) +
+          (ma?.week_5_rose ? 1 : 0);
 
       let rank = 'Chưa xếp loại';
       if (rCount >= 4) rank = 'Bé ngoan xuất sắc';
@@ -148,18 +154,18 @@ export class GoodBehaviorExportService {
 
     applyZebraAndBorders(sheet, startRow + 1);
     sheet.columns = [
-      { width: 7 },   // STT
-      { width: 14 },  // Mã học sinh
-      { width: 25 },  // Họ và tên
-      { width: 11 },  // Giới tính
-      { width: 10 },  // Tuần 1
-      { width: 10 },  // Tuần 2
-      { width: 10 },  // Tuần 3
-      { width: 10 },  // Tuần 4
-      { width: 10 },  // Tuần 5
-      { width: 12 },  // Tổng hoa
-      { width: 22 },  // Danh hiệu
-      { width: 45 },  // Nhận xét
+      { width: 7 }, // STT
+      { width: 14 }, // Mã học sinh
+      { width: 25 }, // Họ và tên
+      { width: 11 }, // Giới tính
+      { width: 10 }, // Tuần 1
+      { width: 10 }, // Tuần 2
+      { width: 10 }, // Tuần 3
+      { width: 10 }, // Tuần 4
+      { width: 10 }, // Tuần 5
+      { width: 12 }, // Tổng hoa
+      { width: 22 }, // Danh hiệu
+      { width: 45 }, // Nhận xét
     ];
 
     sheet.eachRow((row, rowNumber) => {
@@ -173,7 +179,11 @@ export class GoodBehaviorExportService {
         row.getCell(7).alignment = { vertical: 'middle', horizontal: 'center' };
         row.getCell(8).alignment = { vertical: 'middle', horizontal: 'center' };
         row.getCell(9).alignment = { vertical: 'middle', horizontal: 'center' };
-        row.getCell(10).alignment = { vertical: 'middle', horizontal: 'center', font: { bold: true } };
+        row.getCell(10).alignment = {
+          vertical: 'middle',
+          horizontal: 'center',
+          font: { bold: true },
+        };
         row.getCell(11).alignment = { vertical: 'middle', horizontal: 'center' };
         row.getCell(12).alignment = { vertical: 'middle', horizontal: 'left', wrapText: true };
       }
@@ -199,7 +209,9 @@ export class GoodBehaviorExportService {
     // Tìm học sinh
     let enrollments = [];
     if (studentId) {
-      const isUuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(String(studentId));
+      const isUuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(
+        String(studentId),
+      );
       enrollments = await prisma.studentEnrollment.findMany({
         where: {
           class_id: targetClass.class_id,
@@ -215,15 +227,20 @@ export class GoodBehaviorExportService {
         include: { student: true },
       });
     } else {
+      const isClassYearEnded =
+        targetClass.school_year?.status === 'COMPLETED' ||
+        targetClass.school_year?.status === 'ENDED';
       enrollments = await prisma.studentEnrollment.findMany({
         where: {
           class_id: targetClass.class_id,
           student: { deleted_at: null },
-          enrolled_at: { lte: endOfMonth },
-          OR: [
-            { left_at: null },
-            { left_at: { gte: startOfMonth } },
-          ],
+          status: { in: ['ENROLLED', 'COMPLETED'] },
+          ...(isClassYearEnded
+            ? {}
+            : {
+                enrolled_at: { lte: endOfMonth },
+                OR: [{ left_at: null }, { left_at: { gte: startOfMonth } }],
+              }),
         },
         include: { student: true },
         orderBy: { student: { full_name: 'asc' } },
@@ -249,16 +266,19 @@ export class GoodBehaviorExportService {
     const cardsHtml = enrollments.map((enr, idx) => {
       const st = enr.student;
       const ma = assessMap.get(st.student_id.toString());
-      const rCount = ma?.roses_count ?? (
+      const rCount =
+        ma?.roses_count ??
         (ma?.week_1_rose ? 1 : 0) +
-        (ma?.week_2_rose ? 1 : 0) +
-        (ma?.week_3_rose ? 1 : 0) +
-        (ma?.week_4_rose ? 1 : 0) +
-        (ma?.week_5_rose ? 1 : 0)
-      );
+          (ma?.week_2_rose ? 1 : 0) +
+          (ma?.week_3_rose ? 1 : 0) +
+          (ma?.week_4_rose ? 1 : 0) +
+          (ma?.week_5_rose ? 1 : 0);
 
-      const titleRank = rCount >= 4 ? 'BÉ NGOAN XUẤT SẮC' : rCount === 3 ? 'BÉ CHĂM NGOAN' : 'BÉ CẦN CỐ GẮNG';
-      const comment = ma?.teacher_notes || 'Bé đi học chuyên cần, lễ phép chào cô, biết nhường nhịn đồ chơi và tích cực tham gia các hoạt động ở lớp.';
+      const titleRank =
+        rCount >= 4 ? 'BÉ NGOAN XUẤT SẮC' : rCount === 3 ? 'BÉ CHĂM NGOAN' : 'BÉ CẦN CỐ GẮNG';
+      const comment =
+        ma?.teacher_notes ||
+        'Bé đi học chuyên cần, lễ phép chào cô, biết nhường nhịn đồ chơi và tích cực tham gia các hoạt động ở lớp.';
 
       const flowerSvgActive = `<svg width="24" height="24" viewBox="0 0 24 24" fill="#e11d48"><path d="M12 2C13.5 4.5 16 5 18 5C18 7.5 17.5 10 20 11.5C18 13 18 15.5 18 18C15.5 18 13.5 18.5 12 21C10.5 18.5 8.5 18 6 18C6 15.5 6 13 4 11.5C6.5 10 6 7.5 6 5C8 5 10.5 4.5 12 2Z"/></svg>`;
       const flowerSvgInactive = `<svg width="24" height="24" viewBox="0 0 24 24" fill="#cbd5e1"><path d="M12 2C13.5 4.5 16 5 18 5C18 7.5 17.5 10 20 11.5C18 13 18 15.5 18 18C15.5 18 13.5 18.5 12 21C10.5 18.5 8.5 18 6 18C6 15.5 6 13 4 11.5C6.5 10 6 7.5 6 5C8 5 10.5 4.5 12 2Z"/></svg>`;

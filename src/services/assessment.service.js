@@ -1,5 +1,7 @@
 import prisma from '../config/prisma.js';
-import { NotFound } from '../utils/http-error.js';
+import { NotFound, BadRequest } from '../utils/http-error.js';
+import logger from '../utils/logger.js';
+import { resolveClass as resolveClassHelper } from '../utils/class-resolver.helper.js';
 import { notificationService } from './notification.service.js';
 import { TIMETABLE_DAYS } from './mock-data.js';
 import { getClassificationFromZScores } from '../utils/who-calculator.js';
@@ -52,38 +54,7 @@ class AssessmentService {
    * Helper to resolve target class
    */
   async resolveClass(classId) {
-    if (classId) {
-      const str = String(classId).trim();
-      const isClassUuid = isUuid(str);
-      const isNum = /^\d+$/.test(str);
-      if (!isClassUuid && !isNum) {
-        throw new NotFound('Lớp học không tồn tại hoặc mã định danh không hợp lệ');
-      }
-      const targetClass = await prisma.class.findFirst({
-        where: {
-          OR: [
-            ...(isClassUuid ? [{ public_id: str }] : []),
-            ...(isNum ? [{ class_id: BigInt(str) }] : []),
-          ],
-          deleted_at: null,
-        },
-        include: { school_year: true },
-      });
-      if (!targetClass) {
-        throw new NotFound('Lớp học không tồn tại');
-      }
-      return targetClass;
-    }
-
-    const defaultClass = await prisma.class.findFirst({
-      where: { deleted_at: null },
-      include: { school_year: true },
-      orderBy: { class_id: 'asc' },
-    });
-    if (!defaultClass) {
-      throw new NotFound('Không tìm thấy lớp học nào');
-    }
-    return defaultClass;
+    return resolveClassHelper(classId);
   }
 
   /**
@@ -115,8 +86,8 @@ class AssessmentService {
         const parsedClass = /^\d+$/.test(String(classId))
           ? { class_id: BigInt(classId) }
           : isUuid(String(classId))
-          ? { public_id: String(classId) }
-          : null;
+            ? { public_id: String(classId) }
+            : null;
         if (parsedClass) {
           const teacherAlloc = await prisma.teacherClass.findFirst({
             where: {
@@ -150,10 +121,19 @@ class AssessmentService {
    * Helper to resolve enrolled students
    */
   async getEnrolledStudents(classId, targetDate = null) {
+    const targetClass = await prisma.class.findUnique({
+      where: { class_id: classId },
+      include: { school_year: true },
+    });
+    const isClassYearEnded =
+      targetClass?.school_year?.status === 'COMPLETED' ||
+      targetClass?.school_year?.status === 'ENDED';
+
     const enrollments = await prisma.studentEnrollment.findMany({
       where: {
         class_id: classId,
         student: { deleted_at: null },
+        status: { in: ['ENROLLED', 'COMPLETED'] },
       },
       include: {
         student: true,
@@ -161,16 +141,29 @@ class AssessmentService {
       orderBy: { student: { student_code: 'asc' } },
     });
 
-    const targetDateMidnight = targetDate ? new Date(Date.UTC(targetDate.getUTCFullYear(), targetDate.getUTCMonth(), targetDate.getUTCDate())) : null;
+    const targetDateMidnight = targetDate
+      ? new Date(
+          Date.UTC(targetDate.getUTCFullYear(), targetDate.getUTCMonth(), targetDate.getUTCDate()),
+        )
+      : null;
 
     const filtered = enrollments.filter((e) => {
+      if (isClassYearEnded) return true;
       if (targetDateMidnight) {
         if (e.left_at) {
-          const leftAtMidnight = new Date(Date.UTC(e.left_at.getUTCFullYear(), e.left_at.getUTCMonth(), e.left_at.getUTCDate()));
+          const leftAtMidnight = new Date(
+            Date.UTC(e.left_at.getUTCFullYear(), e.left_at.getUTCMonth(), e.left_at.getUTCDate()),
+          );
           if (targetDateMidnight >= leftAtMidnight) return false;
         }
         if (e.enrolled_at) {
-          const enrolledAtMidnight = new Date(Date.UTC(e.enrolled_at.getUTCFullYear(), e.enrolled_at.getUTCMonth(), e.enrolled_at.getUTCDate()));
+          const enrolledAtMidnight = new Date(
+            Date.UTC(
+              e.enrolled_at.getUTCFullYear(),
+              e.enrolled_at.getUTCMonth(),
+              e.enrolled_at.getUTCDate(),
+            ),
+          );
           if (targetDateMidnight < enrolledAtMidnight) return false;
         }
       }
@@ -240,7 +233,7 @@ class AssessmentService {
 
     const studentList = students.map((s) => {
       const rec = dailyMap.get(s._student_id.toString());
-      const isPass = rec ? (rec.status === 'ACHIEVED' || rec.status === 'OUTSTANDING') : false;
+      const isPass = rec ? rec.status === 'ACHIEVED' || rec.status === 'OUTSTANDING' : false;
       return {
         id: s.id,
         code: s.code,
@@ -269,10 +262,7 @@ class AssessmentService {
         },
         sub_theme: true,
       },
-      orderBy: [
-        { scheduled_date: 'asc' },
-        { order_index: 'asc' },
-      ],
+      orderBy: [{ scheduled_date: 'asc' }, { order_index: 'asc' }],
     });
 
     const dayKeyMap = {
@@ -319,7 +309,7 @@ class AssessmentService {
         status: rec.status,
         statusLabel: rec.status === 'COMPLETED' ? 'Đã hoàn thành' : 'Đã xếp lịch',
         domain: goal?.domain || '',
-        domainLabel: goal?.domain ? (DOMAIN_LABELS[goal.domain] || goal.domain) : '',
+        domainLabel: goal?.domain ? DOMAIN_LABELS[goal.domain] || goal.domain : '',
         goalCode: goal?.goal_code || '',
         goalTitle: goal?.title || '',
         indicatorCode: goal?.indicator_code || '',
@@ -330,22 +320,24 @@ class AssessmentService {
         procedure: act?.procedure || '',
         evaluationCriteria: act?.evaluation_criteria || '',
         evaluation_criteria: act?.evaluation_criteria || '',
-        criteria: act ? {
-          domain: goal?.domain || '',
-          domainLabel: goal?.domain ? (DOMAIN_LABELS[goal.domain] || goal.domain) : '',
-          goal: goal?.goal_code ? `${goal.goal_code} - ${goal.title || ''}` : '',
-          goalCode: goal?.goal_code || '',
-          goalTitle: goal?.title || '',
-          indicator: goal?.indicator_code || '',
-          indicatorCode: goal?.indicator_code || '',
-          content: content?.title || '',
-          objective: act.objective || '',
-          planObjective: act.objective || '',
-          preparation: act.preparation || '',
-          procedure: act.procedure || '',
-          expectedAssessment: act.evaluation_criteria || '',
-          evaluationCriteria: act.evaluation_criteria || '',
-        } : null,
+        criteria: act
+          ? {
+              domain: goal?.domain || '',
+              domainLabel: goal?.domain ? DOMAIN_LABELS[goal.domain] || goal.domain : '',
+              goal: goal?.goal_code ? `${goal.goal_code} - ${goal.title || ''}` : '',
+              goalCode: goal?.goal_code || '',
+              goalTitle: goal?.title || '',
+              indicator: goal?.indicator_code || '',
+              indicatorCode: goal?.indicator_code || '',
+              content: content?.title || '',
+              objective: act.objective || '',
+              planObjective: act.objective || '',
+              preparation: act.preparation || '',
+              procedure: act.procedure || '',
+              expectedAssessment: act.evaluation_criteria || '',
+              evaluationCriteria: act.evaluation_criteria || '',
+            }
+          : null,
       };
     });
 
@@ -370,15 +362,50 @@ class AssessmentService {
     };
   }
 
-  /**
-   * Save assessment results for students into PostgreSQL
-   */
-  async saveAssessmentRecords({ classId, slotId, activityId, date, records, evaluatedBy = 40n }) {
-    const today = parseAssessmentDate(date);
-    let savedCount = 0;
+  async resolveClassStudentIds(classId) {
+    if (!classId) return null;
+    try {
+      const targetClass = await this.resolveClass(classId);
+      const enrollments = await prisma.studentEnrollment.findMany({
+        where: { class_id: targetClass.class_id, left_at: null },
+        select: { student_id: true },
+      });
+      return enrollments.map((e) => e.student_id);
+    } catch {
+      return null;
+    }
+  }
 
+  async resolveSlotAndActivity({ classId, slotId, activityId, date }) {
     let targetActivityId = null;
-    if (activityId) {
+    let targetSlotId = null;
+    let targetClass = null;
+
+    if (classId) {
+      try {
+        targetClass = await this.resolveClass(classId);
+      } catch {}
+    }
+
+    const hasNumericSlotId = Boolean(slotId && !isNaN(Number(slotId)));
+    if (hasNumericSlotId) {
+      try {
+        const subSlot = await prisma.subThemeActivity.findFirst({
+          where: {
+            id: BigInt(slotId),
+            ...(targetClass ? { class_id: targetClass.class_id } : {}),
+          },
+        });
+        if (subSlot) {
+          targetSlotId = subSlot.id;
+          if (subSlot.activity_id) {
+            targetActivityId = subSlot.activity_id;
+          }
+        }
+      } catch {}
+    }
+
+    if (activityId && !targetActivityId) {
       const strId = String(activityId).trim();
       const isNum = typeof activityId === 'number' || /^\d+$/.test(strId);
       const isUuidFormat = isUuid(strId);
@@ -396,30 +423,57 @@ class AssessmentService {
         });
         if (act) {
           targetActivityId = act.activity_id;
-        } else if (isNum) {
-          // If not found in educationalActivity, activityId might be a slot ID in subThemeActivity
+        } else if (isNum && !targetSlotId && !hasNumericSlotId) {
           try {
-            const subSlot = await prisma.subThemeActivity.findUnique({
-              where: { id: BigInt(strId) },
+            const subSlot = await prisma.subThemeActivity.findFirst({
+              where: {
+                id: BigInt(strId),
+                ...(targetClass ? { class_id: targetClass.class_id } : {}),
+              },
             });
-            if (subSlot && subSlot.activity_id) {
-              targetActivityId = subSlot.activity_id;
+            if (subSlot) {
+              targetSlotId = subSlot.id;
+              if (subSlot.activity_id) {
+                targetActivityId = subSlot.activity_id;
+              }
             }
           } catch {}
         }
       }
     }
 
-    if (!targetActivityId && slotId && !isNaN(Number(slotId))) {
+    if (!targetSlotId && !hasNumericSlotId && targetActivityId && targetClass && date) {
       try {
-        const subSlot = await prisma.subThemeActivity.findUnique({
-          where: { id: BigInt(slotId) },
+        const matchedSlot = await prisma.subThemeActivity.findFirst({
+          where: {
+            class_id: targetClass.class_id,
+            activity_id: targetActivityId,
+            scheduled_date: date,
+          },
+          orderBy: { id: 'asc' },
         });
-        if (subSlot && subSlot.activity_id) {
-          targetActivityId = subSlot.activity_id;
+        if (matchedSlot) {
+          targetSlotId = matchedSlot.id;
         }
       } catch {}
     }
+
+    return { targetSlotId, targetActivityId };
+  }
+
+  /**
+   * Save assessment results for students into PostgreSQL
+   */
+  async saveAssessmentRecords({ classId, slotId, activityId, date, records, evaluatedBy = 40n }) {
+    const today = parseAssessmentDate(date);
+    let savedCount = 0;
+
+    let { targetSlotId, targetActivityId } = await this.resolveSlotAndActivity({
+      classId,
+      slotId,
+      activityId,
+      date: today,
+    });
 
     if (!targetActivityId) {
       const firstActivity = await prisma.educationalActivity.findFirst({
@@ -475,15 +529,16 @@ class AssessmentService {
       if (uuidIds.length > 0) orConditions.push({ public_id: { in: uuidIds } });
       if (otherCodeIds.length > 0) orConditions.push({ student_code: { in: otherCodeIds } });
 
-      const matchedStudents = orConditions.length > 0
-        ? await prisma.student.findMany({
-            where: {
-              OR: orConditions,
-              deleted_at: null,
-            },
-            select: { student_id: true, public_id: true, student_code: true },
-          })
-        : [];
+      const matchedStudents =
+        orConditions.length > 0
+          ? await prisma.student.findMany({
+              where: {
+                OR: orConditions,
+                deleted_at: null,
+              },
+              select: { student_id: true, public_id: true, student_code: true },
+            })
+          : [];
 
       const studentIdMap = new Map();
       matchedStudents.forEach((st) => {
@@ -501,7 +556,9 @@ class AssessmentService {
 
         let status = ['ACHIEVED', 'NOT_ACHIEVED', 'OUTSTANDING'].includes(rec.status)
           ? rec.status
-          : (rec.status === 'N' ? 'NOT_ACHIEVED' : 'ACHIEVED');
+          : rec.status === 'N'
+            ? 'NOT_ACHIEVED'
+            : 'ACHIEVED';
 
         // Nghiệp vụ: Bé nghỉ học không cho phép đánh giá đạt hoặc vượt trội
         let att = null;
@@ -515,45 +572,109 @@ class AssessmentService {
             },
           });
         } catch (attErr) {
-          console.warn('[saveAssessmentRecords] Could not check attendance:', attErr.message);
+          logger.warn(
+            { err: attErr.message },
+            '[saveAssessmentRecords] Could not check attendance',
+          );
         }
         if (att && (status === 'ACHIEVED' || status === 'OUTSTANDING')) {
           status = 'NOT_ACHIEVED';
         }
 
-        const rawNote = rec.note || (att ? 'Nghỉ học' : (status === 'ACHIEVED' ? 'Con đạt yêu cầu' : (status === 'OUTSTANDING' ? 'Con xuất sắc' : 'Cần cô hỗ trợ thêm')));
-        const safeNote = String(rawNote || '').trim().slice(0, 250);
+        const autoNotes = new Set([
+          'Con đạt yêu cầu',
+          'Con xuất sắc',
+          'Cần cô hỗ trợ thêm',
+          'Nghỉ học',
+          'Nghỉ có phép',
+          'Nghỉ không phép',
+        ]);
+        const incomingNote = String(rec.note || '').trim();
+        const isStaleAutoNote = autoNotes.has(incomingNote);
+        const defaultNote = att
+          ? att.status === 'EXCUSED_ABSENCE'
+            ? 'Nghỉ có phép'
+            : att.status === 'UNEXCUSED_ABSENCE'
+              ? 'Nghỉ không phép'
+              : 'Nghỉ học'
+          : status === 'ACHIEVED'
+            ? 'Con đạt yêu cầu'
+            : status === 'OUTSTANDING'
+              ? 'Con xuất sắc'
+              : 'Cần cô hỗ trợ thêm';
+        const rawNote = !incomingNote || isStaleAutoNote ? defaultNote : incomingNote;
+        const safeNote = String(rawNote || '')
+          .trim()
+          .slice(0, 250);
 
-        await prisma.dailyAssessment.upsert({
-          where: {
-            student_id_activity_id_assessment_date: {
+        if (targetSlotId) {
+          await prisma.dailyAssessment.upsert({
+            where: {
+              student_id_sub_theme_activity_id: {
+                student_id: sId,
+                sub_theme_activity_id: targetSlotId,
+              },
+            },
+            update: {
+              activity_id: targetActivityId,
+              assessment_date: today,
+              status,
+              notes: safeNote,
+              evaluated_by: evalAccountId,
+              updated_at: new Date(),
+            },
+            create: {
+              student_id: sId,
+              activity_id: targetActivityId,
+              sub_theme_activity_id: targetSlotId,
+              assessment_date: today,
+              status,
+              notes: safeNote,
+              evaluated_by: evalAccountId,
+            },
+          });
+        } else {
+          const existingUnlinked = await prisma.dailyAssessment.findFirst({
+            where: {
               student_id: sId,
               activity_id: targetActivityId,
               assessment_date: today,
+              sub_theme_activity_id: null,
             },
-          },
-          update: {
-            status,
-            notes: safeNote,
-            updated_at: new Date(),
-          },
-          create: {
-            student_id: sId,
-            activity_id: targetActivityId,
-            assessment_date: today,
-            status,
-            notes: safeNote,
-            evaluated_by: evalAccountId,
-          },
-        });
+          });
+          if (existingUnlinked) {
+            await prisma.dailyAssessment.update({
+              where: { daily_assessment_id: existingUnlinked.daily_assessment_id },
+              data: {
+                status,
+                notes: safeNote,
+                evaluated_by: evalAccountId,
+                updated_at: new Date(),
+              },
+            });
+          } else {
+            await prisma.dailyAssessment.create({
+              data: {
+                student_id: sId,
+                activity_id: targetActivityId,
+                assessment_date: today,
+                status,
+                notes: safeNote,
+                evaluated_by: evalAccountId,
+              },
+            });
+          }
+        }
         savedCount++;
       }
     }
 
-    if (slotId && !isNaN(Number(slotId))) {
+    const slotToComplete =
+      targetSlotId || (slotId && !isNaN(Number(slotId)) ? BigInt(slotId) : null);
+    if (slotToComplete) {
       try {
         await prisma.subThemeActivity.update({
-          where: { id: BigInt(slotId) },
+          where: { id: slotToComplete },
           data: { status: 'COMPLETED' },
         });
       } catch {}
@@ -571,50 +692,35 @@ class AssessmentService {
    */
   async clearAssessmentRecords({ classId, slotId, activityId, date }) {
     const today = parseAssessmentDate(date);
+    const { targetSlotId, targetActivityId } = await this.resolveSlotAndActivity({
+      classId,
+      slotId,
+      activityId,
+      date: today,
+    });
 
-    let targetActivityId = null;
-    if (activityId) {
-      const strId = String(activityId).trim();
-      const isNum = typeof activityId === 'number' || /^\d+$/.test(strId);
-      const isUuidFormat = isUuid(strId);
-
-      const orConditions = [];
-      if (isNum) orConditions.push({ activity_id: BigInt(strId) });
-      if (isUuidFormat) orConditions.push({ public_id: strId });
-
-      if (orConditions.length > 0) {
-        const act = await prisma.educationalActivity.findFirst({
-          where: {
-            OR: orConditions,
-            deleted_at: null,
-          },
-        });
-        if (act) targetActivityId = act.activity_id;
-      }
-    } else if (slotId && !isNaN(Number(slotId))) {
-      try {
-        const subSlot = await prisma.subThemeActivity.findUnique({
-          where: { id: BigInt(slotId) },
-        });
-        if (subSlot) {
-          targetActivityId = subSlot.activity_id;
-        }
-      } catch {}
-    }
-
-    if (targetActivityId) {
+    if (targetSlotId) {
+      await prisma.dailyAssessment.deleteMany({
+        where: {
+          sub_theme_activity_id: targetSlotId,
+        },
+      });
+    } else if (targetActivityId) {
+      const classStudentIds = await this.resolveClassStudentIds(classId);
       await prisma.dailyAssessment.deleteMany({
         where: {
           activity_id: targetActivityId,
           assessment_date: today,
+          ...(classStudentIds ? { student_id: { in: classStudentIds } } : {}),
         },
       });
     }
 
-    if (slotId && !isNaN(Number(slotId))) {
+    const slotToReset = targetSlotId || (slotId && !isNaN(Number(slotId)) ? BigInt(slotId) : null);
+    if (slotToReset) {
       try {
         await prisma.subThemeActivity.update({
-          where: { id: BigInt(slotId) },
+          where: { id: slotToReset },
           data: { status: 'SCHEDULED' },
         });
       } catch {}
@@ -631,46 +737,30 @@ class AssessmentService {
    */
   async getSlotAssessmentRecords({ classId, slotId, activityId, date }) {
     const today = parseAssessmentDate(date);
-    let targetActivityId = null;
+    const { targetSlotId, targetActivityId } = await this.resolveSlotAndActivity({
+      classId,
+      slotId,
+      activityId,
+      date: today,
+    });
 
-    if (activityId) {
-      const strId = String(activityId).trim();
-      const isNum = typeof activityId === 'number' || /^\d+$/.test(strId);
-      const isUuidFormat = isUuid(strId);
-
-      const orConditions = [];
-      if (isNum) orConditions.push({ activity_id: BigInt(strId) });
-      if (isUuidFormat) orConditions.push({ public_id: strId });
-
-      if (orConditions.length > 0) {
-        const act = await prisma.educationalActivity.findFirst({
-          where: {
-            OR: orConditions,
-            deleted_at: null,
-          },
-        });
-        if (act) targetActivityId = act.activity_id;
-      }
-    } else if (slotId && !isNaN(Number(slotId))) {
-      try {
-        const subSlot = await prisma.subThemeActivity.findUnique({
-          where: { id: BigInt(slotId) },
-        });
-        if (subSlot) {
-          targetActivityId = subSlot.activity_id;
-        }
-      } catch {}
-    }
-
-    if (!targetActivityId) {
+    if (!targetSlotId && !targetActivityId) {
       return { records: [] };
     }
 
+    const whereClause = targetSlotId
+      ? { sub_theme_activity_id: targetSlotId }
+      : {
+          activity_id: targetActivityId,
+          assessment_date: today,
+          ...(await (async () => {
+            const ids = await this.resolveClassStudentIds(classId);
+            return ids ? { student_id: { in: ids } } : {};
+          })()),
+        };
+
     const records = await prisma.dailyAssessment.findMany({
-      where: {
-        activity_id: targetActivityId,
-        assessment_date: today,
-      },
+      where: whereClause,
       include: {
         student: {
           select: {
@@ -684,7 +774,8 @@ class AssessmentService {
 
     return {
       records: records.map((r) => ({
-        studentId: r.student?.public_id || r.student?.student_id?.toString() || r.student_id?.toString(),
+        studentId:
+          r.student?.public_id || r.student?.student_id?.toString() || r.student_id?.toString(),
         studentCode: r.student?.student_code,
         status: r.status,
         note: r.notes || '',
@@ -711,25 +802,34 @@ class AssessmentService {
     const prevMonth = now.getMonth() === 0 ? 12 : now.getMonth();
     const prevYear = now.getMonth() === 0 ? now.getFullYear() - 1 : now.getFullYear();
 
-    const numMonth = month ? Number(month) : (latestRecord ? latestRecord.month : prevMonth);
-    const numYear = year ? Number(year) : (latestRecord ? latestRecord.year : prevYear);
+    // Ngày bắt đầu năm học (theo school_year)
+    let startYear = 2026;
+    if (targetClass.school_year?.start_date) {
+      startYear = new Date(targetClass.school_year.start_date).getUTCFullYear();
+    } else if (targetClass.school_year?.name) {
+      const m = String(targetClass.school_year.name).match(/(\d{4})/);
+      if (m) startYear = parseInt(m[1], 10);
+    }
+    const endYear = startYear + 1;
 
-    // Ngày bắt đầu năm học 2026-2027 (Mặc định Thứ Hai 07/09/2026)
     const syStartDate = targetClass.school_year?.start_date
       ? new Date(targetClass.school_year.start_date)
-      : new Date(2026, 8, 7);
+      : new Date(startYear, 8, 7);
+
+    const numMonth = month ? Number(month) : latestRecord ? latestRecord.month : 9;
+    const numYear = year ? Number(year) : latestRecord ? latestRecord.year : startYear;
 
     // Xây dựng danh sách 9 tháng học kỳ (mỗi tháng gồm đúng 4 tuần trọn vẹn = 28 ngày)
     const ACADEMIC_MONTHS = [
-      { month: 9, year: 2026, label: 'Tháng 9/2026' },
-      { month: 10, year: 2026, label: 'Tháng 10/2026' },
-      { month: 11, year: 2026, label: 'Tháng 11/2026' },
-      { month: 12, year: 2026, label: 'Tháng 12/2026' },
-      { month: 1, year: 2027, label: 'Tháng 1/2027' },
-      { month: 2, year: 2027, label: 'Tháng 2/2027' },
-      { month: 3, year: 2027, label: 'Tháng 3/2027' },
-      { month: 4, year: 2027, label: 'Tháng 4/2027' },
-      { month: 5, year: 2027, label: 'Tháng 5/2027' },
+      { month: 9, year: startYear, label: `Tháng 9/${startYear}` },
+      { month: 10, year: startYear, label: `Tháng 10/${startYear}` },
+      { month: 11, year: startYear, label: `Tháng 11/${startYear}` },
+      { month: 12, year: startYear, label: `Tháng 12/${startYear}` },
+      { month: 1, year: endYear, label: `Tháng 1/${endYear}` },
+      { month: 2, year: endYear, label: `Tháng 2/${endYear}` },
+      { month: 3, year: endYear, label: `Tháng 3/${endYear}` },
+      { month: 4, year: endYear, label: `Tháng 4/${endYear}` },
+      { month: 5, year: endYear, label: `Tháng 5/${endYear}` },
     ];
 
     const academicMonthsMap = {};
@@ -784,21 +884,64 @@ class AssessmentService {
       };
     });
 
-    const activeAcademicMonth = academicMonthsMap[`${numYear}-${numMonth}`] || academicMonthsMap['2026-9'];
+    const activeAcademicMonth =
+      academicMonthsMap[`${numYear}-${numMonth}`] ||
+      academicMonthsMap[`${startYear}-9`] ||
+      academicMonthsMap[Object.keys(academicMonthsMap)[0]];
     const monthStart = activeAcademicMonth.start;
     const monthEnd = activeAcademicMonth.end;
     const isEnded = monthEnd < now;
     const totalWeeks = 4;
     const weekRanges = activeAcademicMonth.weeks;
 
-    const students = await this.getEnrolledStudents(targetClass.class_id, monthEnd);
+    const students = await this.getEnrolledStudents(targetClass.class_id);
     const studentDbIds = students.map((s) => s._student_id);
-    const dbAssessments = await prisma.monthlyAssessment.findMany({
-      where: {
-        student_id: { in: studentDbIds },
-        month: numMonth,
-        year: numYear,
-      },
+    const [dbAssessments, allMonthlyEnrs, publishedPeriods] = await Promise.all([
+      prisma.monthlyAssessment.findMany({
+        where: {
+          student_id: { in: studentDbIds },
+          month: numMonth,
+          year: numYear,
+        },
+      }),
+      prisma.studentEnrollment.findMany({
+        where: {
+          student_id: { in: studentDbIds },
+          class: {
+            school_year_id: targetClass.school_year_id || undefined,
+          },
+        },
+        include: {
+          class: {
+            select: {
+              class_id: true,
+              name: true,
+              teacher_classes: {
+                where: { left_at: null },
+                include: {
+                  teacher: { select: { full_name: true } },
+                },
+              },
+            },
+          },
+        },
+        orderBy: { enrolled_at: 'asc' },
+      }),
+      prisma.monthlyAssessment.findMany({
+        where: {
+          student_id: { in: studentDbIds },
+          is_published: true,
+        },
+        distinct: ['month', 'year'],
+        select: { month: true, year: true },
+      }),
+    ]);
+
+    const monthlyEnrMap = new Map();
+    allMonthlyEnrs.forEach((se) => {
+      const k = se.student_id.toString();
+      if (!monthlyEnrMap.has(k)) monthlyEnrMap.set(k, []);
+      monthlyEnrMap.get(k).push(se);
     });
 
     const assessmentMap = new Map();
@@ -843,10 +986,16 @@ class AssessmentService {
       return 0;
     };
 
-    // Query planned activities in this month for this class to get real distinct goals per week
+    // Query planned activities in this month for targetClass and any old classes of transferred students
+    const allEnrolledClassIds = [
+      ...new Set([
+        targetClass.class_id,
+        ...allMonthlyEnrs.map((se) => se.class_id).filter(Boolean),
+      ]),
+    ];
     const plannedActivities = await prisma.subThemeActivity.findMany({
       where: {
-        class_id: targetClass.class_id,
+        class_id: { in: allEnrolledClassIds },
         scheduled_date: { gte: monthStart, lte: monthEnd },
       },
       include: {
@@ -860,19 +1009,27 @@ class AssessmentService {
       },
     });
 
-    const weekDistinctGoals = { 1: new Set(), 2: new Set(), 3: new Set(), 4: new Set() };
+    const weekDistinctGoalsByClass = new Map();
+    const ensureClassGoalMap = (cid) => {
+      const k = String(cid);
+      if (!weekDistinctGoalsByClass.has(k)) {
+        weekDistinctGoalsByClass.set(k, { 1: new Set(), 2: new Set(), 3: new Set(), 4: new Set() });
+      }
+      return weekDistinctGoalsByClass.get(k);
+    };
     plannedActivities.forEach((pa) => {
       const w = getWeekOfMonth(pa.scheduled_date);
       const gid = pa.activity?.content?.goal_id;
       if (w >= 1 && w <= 4 && gid) {
-        weekDistinctGoals[w].add(gid.toString());
+        ensureClassGoalMap(pa.class_id)[w].add(gid.toString());
       }
     });
     dailyAssessments.forEach((da) => {
       const w = getWeekOfMonth(da.assessment_date);
       const gid = da.goal_id ? da.goal_id.toString() : da.activity?.content?.goal_id?.toString();
+      const cid = da.activity?.class_id || targetClass.class_id;
       if (w >= 1 && w <= 4 && gid) {
-        weekDistinctGoals[w].add(gid);
+        ensureClassGoalMap(cid)[w].add(gid);
       }
     });
 
@@ -905,11 +1062,19 @@ class AssessmentService {
         });
       }
     } catch (err) {
-      console.warn('Could not query subThemes for assessment:', err?.message);
+      logger.warn({ err: err?.message }, 'Could not query subThemes for assessment');
     }
 
     const resolveHealthAssessmentStatus = (h) => {
-      if (!h) return { status: 'Chưa đánh giá', dateStr: '', heightStatus: 'Chưa đánh giá', weightStatus: 'Chưa đánh giá', height: null, weight: null };
+      if (!h)
+        return {
+          status: 'Chưa đánh giá',
+          dateStr: '',
+          heightStatus: 'Chưa đánh giá',
+          weightStatus: 'Chưa đánh giá',
+          height: null,
+          weight: null,
+        };
       const d = new Date(h.assessment_date);
       const pad = (n) => String(n).padStart(2, '0');
       const dStr = `${pad(d.getUTCDate())}/${pad(d.getUTCMonth() + 1)}/${d.getUTCFullYear()}`;
@@ -956,7 +1121,13 @@ class AssessmentService {
 
     const hasRealActivityData = attendances.length > 0 || dailyAssessments.length > 0;
 
-    const buildWeeklyStat = (present, totalAtt = 5, achieved = 0, totalGoals = 0, healthInfo = {}) => {
+    const buildWeeklyStat = (
+      present,
+      totalAtt = 5,
+      achieved = 0,
+      totalGoals = 0,
+      healthInfo = {},
+    ) => {
       const tA = Number(totalAtt || 5);
       const p = Math.min(Number(present ?? 0), tA);
       const tG = Number(totalGoals || 0);
@@ -987,6 +1158,53 @@ class AssessmentService {
     const studentList = students.map((s, idx) => {
       const sIdStr = s._student_id.toString();
       const existing = assessmentMap.get(sIdStr);
+      const sEnrs = monthlyEnrMap.get(sIdStr) || [];
+
+      const getWeekEnrollment = (w) => {
+        const r = weekRanges[w];
+        if (!r) return null;
+        const wMid = new Date((r.start.getTime() + r.end.getTime()) / 2);
+        return (
+          sEnrs.find((se) => {
+            const eD = se.enrolled_at ? new Date(se.enrolled_at) : null;
+            const lD = se.left_at ? new Date(se.left_at) : null;
+            return (!eD || eD <= wMid) && (!lD || lD > wMid);
+          }) || null
+        );
+      };
+
+      const weekSources = {};
+      for (let w = 1; w <= 4; w++) {
+        const matched = getWeekEnrollment(w);
+        if (matched?.class) {
+          const teacherName = matched.class.teacher_classes?.[0]?.teacher?.full_name || null;
+          weekSources[`week${w}`] = {
+            classId: matched.class.class_id.toString(),
+            className: matched.class.name,
+            isOldClass: matched.class.class_id !== targetClass.class_id,
+            teacherName,
+          };
+        } else {
+          weekSources[`week${w}`] = {
+            classId: targetClass.class_id.toString(),
+            className: targetClass.name,
+            isOldClass: false,
+            teacherName: null,
+          };
+        }
+      }
+      const hasOldClassWeek = Object.values(weekSources).some((ws) => ws.isOldClass);
+      const currentEnr = sEnrs.find((se) => se.class_id === targetClass.class_id);
+      const transferMeta = hasOldClassWeek
+        ? {
+            isTransferredStudent: true,
+            fromClassName:
+              Object.values(weekSources).find((ws) => ws.isOldClass)?.className || null,
+            transferDate: currentEnr?.enrolled_at
+              ? new Date(currentEnr.enrolled_at).toISOString().slice(0, 10)
+              : null,
+          }
+        : { isTransferredStudent: false, fromClassName: null, transferDate: null };
 
       // Student actual attendance by week
       const sAtt = attendances.filter((a) => a.student_id.toString() === sIdStr);
@@ -996,7 +1214,12 @@ class AssessmentService {
       const resolveWeekHealth = (w) => {
         const range = weekRanges[w];
         if (!range) {
-          return { healthStatus: 'Bình thường', heightStatus: 'Đạt chuẩn', weightStatus: 'Đạt chuẩn', healthSourceLabel: '' };
+          return {
+            healthStatus: 'Bình thường',
+            heightStatus: 'Đạt chuẩn',
+            weightStatus: 'Đạt chuẩn',
+            healthSourceLabel: '',
+          };
         }
         const inWeek = sHealth.filter((h) => {
           const dt = new Date(h.assessment_date);
@@ -1015,7 +1238,9 @@ class AssessmentService {
             heightZ: latest.height_for_age_zscore ? Number(latest.height_for_age_zscore) : null,
             weightZ: latest.weight_for_age_zscore ? Number(latest.weight_for_age_zscore) : null,
             bmiZ: latest.bmi_for_age_zscore ? Number(latest.bmi_for_age_zscore) : null,
-            healthExamDate: latest.assessment_date ? new Date(latest.assessment_date).toISOString().slice(0, 10) : null,
+            healthExamDate: latest.assessment_date
+              ? new Date(latest.assessment_date).toISOString().slice(0, 10)
+              : null,
             examDateVN: res.dateStr,
             hasHealthCheckThisWeek: true,
             healthSourceLabel: `Đo ngày ${res.dateStr} - Tuần ${w}`,
@@ -1033,10 +1258,16 @@ class AssessmentService {
             weightStatus: res.weightStatus,
             height: res.height,
             weight: res.weight,
-            heightZ: latestPrev.height_for_age_zscore ? Number(latestPrev.height_for_age_zscore) : null,
-            weightZ: latestPrev.weight_for_age_zscore ? Number(latestPrev.weight_for_age_zscore) : null,
+            heightZ: latestPrev.height_for_age_zscore
+              ? Number(latestPrev.height_for_age_zscore)
+              : null,
+            weightZ: latestPrev.weight_for_age_zscore
+              ? Number(latestPrev.weight_for_age_zscore)
+              : null,
             bmiZ: latestPrev.bmi_for_age_zscore ? Number(latestPrev.bmi_for_age_zscore) : null,
-            healthExamDate: latestPrev.assessment_date ? new Date(latestPrev.assessment_date).toISOString().slice(0, 10) : null,
+            healthExamDate: latestPrev.assessment_date
+              ? new Date(latestPrev.assessment_date).toISOString().slice(0, 10)
+              : null,
             examDateVN: res.dateStr,
             hasHealthCheckThisWeek: false,
             healthSourceLabel: `Tuần ${w} không đo - Kế thừa lần đo gần nhất ngày ${res.dateStr}`,
@@ -1082,7 +1313,8 @@ class AssessmentService {
 
       const getWeekGoalsAchieved = (w) => weekAchievedGoalSets[w]?.size || 0;
       const getWeekGoalsTotal = (w) => {
-        const planned = weekDistinctGoals[w]?.size || 0;
+        const cid = weekSources[`week${w}`]?.classId || targetClass.class_id.toString();
+        const planned = weekDistinctGoalsByClass.get(cid)?.[w]?.size || 0;
         if (planned > 0) return planned;
         return weekAchievedGoalSets[w]?.size || 0;
       };
@@ -1107,7 +1339,8 @@ class AssessmentService {
       };
 
       const getWeekStat = (w, healthObj, fallbackPresent = 0, fallbackAchieved = 0) => {
-        if (!isEnrolledInWeek(w)) {
+        const wasInAnyClass = isEnrolledInWeek(w) || Boolean(weekSources[`week${w}`]?.isOldClass);
+        if (!wasInAnyClass) {
           return buildWeeklyStat(0, 0, 0, 0, {
             healthStatus: 'Chưa vào lớp',
             heightStatus: 'Chưa vào lớp',
@@ -1120,15 +1353,19 @@ class AssessmentService {
           5,
           getWeekGoalsAchieved(w) || fallbackAchieved,
           getWeekGoalsTotal(w) || (fallbackAchieved ? 4 : 0),
-          healthObj
+          healthObj,
         );
       };
 
       if (existing) {
-        const w1R = isEnrolledInWeek(1) && Boolean(existing.week_1_rose);
-        const w2R = isEnrolledInWeek(2) && Boolean(existing.week_2_rose);
-        const w3R = isEnrolledInWeek(3) && Boolean(existing.week_3_rose);
-        const w4R = isEnrolledInWeek(4) && Boolean(existing.week_4_rose);
+        const w1R =
+          (isEnrolledInWeek(1) || weekSources.week1?.isOldClass) && Boolean(existing.week_1_rose);
+        const w2R =
+          (isEnrolledInWeek(2) || weekSources.week2?.isOldClass) && Boolean(existing.week_2_rose);
+        const w3R =
+          (isEnrolledInWeek(3) || weekSources.week3?.isOldClass) && Boolean(existing.week_3_rose);
+        const w4R =
+          (isEnrolledInWeek(4) || weekSources.week4?.isOldClass) && Boolean(existing.week_4_rose);
         const count = (w1R ? 1 : 0) + (w2R ? 1 : 0) + (w3R ? 1 : 0) + (w4R ? 1 : 0);
 
         return {
@@ -1138,6 +1375,8 @@ class AssessmentService {
           gender: s.gender,
           enrolledAt: s.enrolledAt,
           leftAt: s.leftAt,
+          weekSources,
+          ...transferMeta,
           week1Rose: w1R,
           week2Rose: w2R,
           week3Rose: w3R,
@@ -1151,10 +1390,30 @@ class AssessmentService {
           feedbackAt: existing.feedback_at ? existing.feedback_at.toISOString() : null,
           feedbackBy: existing.feedback_by ? 'Phụ huynh' : null,
           weeklyStats: {
-            week1: getWeekStat(1, w1Health, existing.week_1_rose ? 5 : 4, existing.week_1_rose ? 4 : 3),
-            week2: getWeekStat(2, w2Health, existing.week_2_rose ? 5 : 4, existing.week_2_rose ? 4 : 3),
-            week3: getWeekStat(3, w3Health, existing.week_3_rose ? 5 : 4, existing.week_3_rose ? 4 : 3),
-            week4: getWeekStat(4, w4Health, existing.week_4_rose ? 5 : 4, existing.week_4_rose ? 4 : 3),
+            week1: getWeekStat(
+              1,
+              w1Health,
+              existing.week_1_rose ? 5 : 4,
+              existing.week_1_rose ? 4 : 3,
+            ),
+            week2: getWeekStat(
+              2,
+              w2Health,
+              existing.week_2_rose ? 5 : 4,
+              existing.week_2_rose ? 4 : 3,
+            ),
+            week3: getWeekStat(
+              3,
+              w3Health,
+              existing.week_3_rose ? 5 : 4,
+              existing.week_3_rose ? 4 : 3,
+            ),
+            week4: getWeekStat(
+              4,
+              w4Health,
+              existing.week_4_rose ? 5 : 4,
+              existing.week_4_rose ? 4 : 3,
+            ),
           },
         };
       }
@@ -1223,10 +1482,22 @@ class AssessmentService {
         if (tot === 0) return true;
         return ach >= Math.ceil(tot * 0.7);
       };
-      const w1 = isEnrolledInWeek(1) && weekAttCounts[1] >= 4 && isWeekGoalPassed(1);
-      const w2 = isEnrolledInWeek(2) && weekAttCounts[2] >= 4 && isWeekGoalPassed(2);
-      const w3 = isEnrolledInWeek(3) && weekAttCounts[3] >= 4 && isWeekGoalPassed(3);
-      const w4 = isEnrolledInWeek(4) && weekAttCounts[4] >= 4 && isWeekGoalPassed(4);
+      const w1 =
+        (isEnrolledInWeek(1) || weekSources.week1?.isOldClass) &&
+        weekAttCounts[1] >= 4 &&
+        isWeekGoalPassed(1);
+      const w2 =
+        (isEnrolledInWeek(2) || weekSources.week2?.isOldClass) &&
+        weekAttCounts[2] >= 4 &&
+        isWeekGoalPassed(2);
+      const w3 =
+        (isEnrolledInWeek(3) || weekSources.week3?.isOldClass) &&
+        weekAttCounts[3] >= 4 &&
+        isWeekGoalPassed(3);
+      const w4 =
+        (isEnrolledInWeek(4) || weekSources.week4?.isOldClass) &&
+        weekAttCounts[4] >= 4 &&
+        isWeekGoalPassed(4);
       const count = (w1 ? 1 : 0) + (w2 ? 1 : 0) + (w3 ? 1 : 0) + (w4 ? 1 : 0);
 
       return {
@@ -1236,6 +1507,8 @@ class AssessmentService {
         gender: s.gender,
         enrolledAt: s.enrolledAt,
         leftAt: s.leftAt,
+        weekSources,
+        ...transferMeta,
         week1Rose: w1,
         week2Rose: w2,
         week3Rose: w3,
@@ -1269,12 +1542,14 @@ class AssessmentService {
 
       // 2. Check overlap by midpoint of the week to avoid boundary-day collisions
       const rMid = new Date((r.start.getTime() + r.end.getTime()) / 2);
-      let matchedSubTheme = plannedInWeek?.sub_theme || subThemes.find((st) => {
-        const stStart = new Date(st.start_date);
-        const stEnd = new Date(st.end_date);
-        stEnd.setHours(23, 59, 59, 999);
-        return stStart <= rMid && stEnd >= rMid;
-      });
+      let matchedSubTheme =
+        plannedInWeek?.sub_theme ||
+        subThemes.find((st) => {
+          const stStart = new Date(st.start_date);
+          const stEnd = new Date(st.end_date);
+          stEnd.setHours(23, 59, 59, 999);
+          return stStart <= rMid && stEnd >= rMid;
+        });
 
       if (!matchedSubTheme) {
         matchedSubTheme = subThemes.find((st) => {
@@ -1308,8 +1583,11 @@ class AssessmentService {
         monthLabel: `Tháng ${numMonth}/${numYear}`,
         isEnded,
         isPublished: isClassPublished,
+        publishedMonths: publishedPeriods.map((p) => `${p.year}-${p.month}`),
         totalWeeks,
-        latestEvaluatedMonth: latestRecord ? { month: latestRecord.month, year: latestRecord.year } : null,
+        latestEvaluatedMonth: latestRecord
+          ? { month: latestRecord.month, year: latestRecord.year }
+          : null,
         weekRanges: weekRangesFormatted,
       },
       stats: {
@@ -1325,7 +1603,13 @@ class AssessmentService {
   /**
    * Save Monthly Assessments into PostgreSQL
    */
-  async saveMonthlyAssessments({ classId, month = 10, year = 2026, records = [], evaluatedBy = 40 }) {
+  async saveMonthlyAssessments({
+    classId,
+    month = 10,
+    year = 2026,
+    records = [],
+    evaluatedBy = 40,
+  }) {
     const numMonth = Number(month) || 10;
     const numYear = Number(year) || 2026;
     const targetClass = await this.resolveClass(classId);
@@ -1359,7 +1643,8 @@ class AssessmentService {
         const sId = studentIdMap.get(rawId) || (/^\d+$/.test(rawId) ? BigInt(rawId) : null);
         if (!sId) continue;
 
-        const rosesCount = (rec.week1Rose ? 1 : 0) +
+        const rosesCount =
+          (rec.week1Rose ? 1 : 0) +
           (rec.week2Rose ? 1 : 0) +
           (rec.week3Rose ? 1 : 0) +
           (rec.week4Rose ? 1 : 0);
@@ -1427,7 +1712,10 @@ class AssessmentService {
             }
           }
         } catch (e) {
-          console.warn('Failed to emit notification for monthly assessment saving:', e.message);
+          logger.warn(
+            { err: e.message },
+            'Failed to emit notification for monthly assessment saving',
+          );
         }
       })();
     }
@@ -1448,8 +1736,12 @@ class AssessmentService {
     const students = await this.getEnrolledStudents(targetClass.class_id);
 
     const schoolYear = targetClass.school_year;
-    const s1Start = schoolYear?.start_date ? new Date(schoolYear.start_date) : new Date('2026-09-07');
-    const s1End = schoolYear?.semester_1_end_date ? new Date(schoolYear.semester_1_end_date) : new Date('2027-01-15');
+    const s1Start = schoolYear?.start_date
+      ? new Date(schoolYear.start_date)
+      : new Date('2026-09-07');
+    const s1End = schoolYear?.semester_1_end_date
+      ? new Date(schoolYear.semester_1_end_date)
+      : new Date('2027-01-15');
     const s2End = schoolYear?.end_date ? new Date(schoolYear.end_date) : new Date('2027-05-31');
     const s2Start = new Date(s1End);
     s2Start.setDate(s2Start.getDate() + 1);
@@ -1513,16 +1805,233 @@ class AssessmentService {
     }
 
     const studentDbIds = students.map((s) => s._student_id);
+    const effectiveEnd = now < semEnd ? now : semEnd;
 
-    // Fetch real health assessments for all students in class (most recent first)
-    const healthRecords = await prisma.healthAssessment.findMany({
-      where: {
-        student_id: { in: studentDbIds },
-        deleted_at: null,
-      },
-      orderBy: {
-        assessment_date: 'desc',
-      },
+    let healthRecords = [];
+    let attendanceGroups = [];
+    let dailyAssessmentRecords = [];
+    let semesterSubThemeActivities = [];
+    let dbAssessments = [];
+    let allStudentEnrollments = [];
+    let allSemesterAssessments = [];
+    let transferredPlannedActivities = [];
+
+    if (isStarted) {
+      [
+        healthRecords,
+        attendanceGroups,
+        dailyAssessmentRecords,
+        semesterSubThemeActivities,
+        dbAssessments,
+        allStudentEnrollments,
+        allSemesterAssessments,
+      ] = await Promise.all([
+        // Latest health assessment per student
+        prisma.healthAssessment.findMany({
+          where: {
+            student_id: { in: studentDbIds },
+            deleted_at: null,
+          },
+          distinct: ['student_id'],
+          orderBy: { assessment_date: 'desc' },
+          select: {
+            student_id: true,
+            assessment_date: true,
+            height: true,
+            weight: true,
+            height_for_age_zscore: true,
+            weight_for_age_zscore: true,
+            bmi_for_age_zscore: true,
+            bmi: true,
+            recorder: {
+              select: {
+                username: true,
+                teacher: { select: { full_name: true } },
+              },
+            },
+          },
+        }),
+        // Group attendance across ALL classes the student attended during [semStart, effectiveEnd]
+        prisma.attendance.groupBy({
+          by: ['student_id', 'class_id', 'status'],
+          where: {
+            student_id: { in: studentDbIds },
+            date: {
+              gte: semStart,
+              lte: effectiveEnd,
+            },
+            deleted_at: null,
+          },
+          _count: { _all: true },
+        }),
+        // Lean daily assessments for ongoing/completed semester (include date & evaluator)
+        prisma.dailyAssessment.findMany({
+          where: {
+            student_id: { in: studentDbIds },
+            assessment_date: {
+              gte: semStart,
+              lte: effectiveEnd,
+            },
+          },
+          select: {
+            student_id: true,
+            assessment_date: true,
+            status: true,
+            goal_id: true,
+            evaluator: {
+              select: {
+                username: true,
+                teacher: { select: { full_name: true } },
+              },
+            },
+            goal: {
+              select: { goal_id: true, domain: true, title: true, goal_code: true },
+            },
+            activity: {
+              select: {
+                content: {
+                  select: {
+                    goal: {
+                      select: { goal_id: true, domain: true, title: true, goal_code: true },
+                    },
+                  },
+                },
+              },
+            },
+          },
+        }),
+        // Lean planned activities to collect distinct planned goals per domain
+        prisma.subThemeActivity.findMany({
+          where: {
+            class_id: targetClass.class_id,
+            scheduled_date: {
+              gte: semStart,
+              lte: effectiveEnd,
+            },
+          },
+          select: {
+            activity: {
+              select: {
+                content: {
+                  select: {
+                    goal: {
+                      select: { goal_id: true, domain: true, title: true, goal_code: true },
+                    },
+                  },
+                },
+              },
+            },
+          },
+        }),
+        prisma.semesterAssessment.findMany({
+          where: {
+            class_id: targetClass.class_id,
+            semester: sem,
+          },
+          select: {
+            student_id: true,
+            teacher_notes: true,
+            updated_at: true,
+            is_published: true,
+          },
+        }),
+        prisma.studentEnrollment.findMany({
+          where: {
+            student_id: { in: studentDbIds },
+            class: {
+              school_year_id: targetClass.school_year_id || undefined,
+            },
+          },
+          include: {
+            class: { select: { class_id: true, name: true } },
+          },
+          orderBy: { enrolled_at: 'asc' },
+        }),
+        prisma.semesterAssessment.findMany({
+          where: {
+            student_id: { in: studentDbIds },
+            semester: sem,
+          },
+          include: {
+            class: { select: { class_id: true, name: true } },
+            evaluator: {
+              select: {
+                username: true,
+                teacher: { select: { full_name: true } },
+              },
+            },
+          },
+        }),
+      ]);
+
+      const extraClassIds = Array.from(
+        new Set(
+          allStudentEnrollments
+            .filter((e) => e.class_id !== targetClass.class_id)
+            .map((e) => e.class_id),
+        ),
+      );
+      if (extraClassIds.length > 0) {
+        transferredPlannedActivities = await prisma.subThemeActivity.findMany({
+          where: {
+            class_id: { in: [...extraClassIds, targetClass.class_id] },
+            scheduled_date: {
+              gte: semStart,
+              lte: effectiveEnd,
+            },
+          },
+          select: {
+            class_id: true,
+            scheduled_date: true,
+            activity: {
+              select: {
+                content: {
+                  select: {
+                    goal: {
+                      select: { goal_id: true, domain: true, title: true, goal_code: true },
+                    },
+                  },
+                },
+              },
+            },
+          },
+        });
+      }
+    } else {
+      dbAssessments = await prisma.semesterAssessment.findMany({
+        where: {
+          class_id: targetClass.class_id,
+          semester: sem,
+        },
+        select: {
+          student_id: true,
+          teacher_notes: true,
+          updated_at: true,
+          is_published: true,
+        },
+      });
+    }
+
+    const semEnrollMap = new Map();
+    allStudentEnrollments.forEach((se) => {
+      const k = se.student_id.toString();
+      if (!semEnrollMap.has(k)) semEnrollMap.set(k, []);
+      semEnrollMap.get(k).push(se);
+    });
+
+    const allSemAssMap = new Map();
+    allSemesterAssessments.forEach((sa) => {
+      const k = sa.student_id.toString();
+      if (!allSemAssMap.has(k)) allSemAssMap.set(k, []);
+      allSemAssMap.get(k).push(sa);
+    });
+
+    const classNamesById = new Map();
+    classNamesById.set(targetClass.class_id.toString(), targetClass.name);
+    allStudentEnrollments.forEach((se) => {
+      if (se.class) {
+        classNamesById.set(se.class.class_id.toString(), se.class.name);
+      }
     });
 
     const healthMap = new Map();
@@ -1533,59 +2042,36 @@ class AssessmentService {
       }
     });
 
-    // Fetch real attendance records for ongoing semester
-    const effectiveEnd = now < semEnd ? now : semEnd;
-    const attendanceRecords = await prisma.attendance.findMany({
-      where: {
-        student_id: { in: studentDbIds },
-        class_id: targetClass.class_id,
-        date: {
-          gte: semStart,
-          lte: effectiveEnd,
-        },
-        deleted_at: null,
-      },
-      select: {
-        student_id: true,
-        status: true,
-      },
-    });
-
     const attendanceStatsMap = new Map();
-    attendanceRecords.forEach((att) => {
-      const sid = att.student_id.toString();
+    const attendanceByClassMap = new Map();
+    attendanceGroups.forEach((grp) => {
+      const sid = grp.student_id.toString();
+      const cid = grp.class_id.toString();
       if (!attendanceStatsMap.has(sid)) {
         attendanceStatsMap.set(sid, { present: 0, absent: 0 });
       }
-      const st = attendanceStatsMap.get(sid);
-      if (att.status === 'PRESENT' || att.status === 'LATE') {
-        st.present++;
-      } else {
-        st.absent++;
+      if (!attendanceByClassMap.has(sid)) {
+        attendanceByClassMap.set(sid, new Map());
       }
-    });
-
-    // Fetch real daily assessments for ongoing semester
-    const dailyAssessmentRecords = await prisma.dailyAssessment.findMany({
-      where: {
-        student_id: { in: studentDbIds },
-        assessment_date: {
-          gte: semStart,
-          lte: effectiveEnd,
-        },
-      },
-      include: {
-        goal: true,
-        activity: {
-          include: {
-            content: {
-              include: {
-                goal: true,
-              },
-            },
-          },
-        },
-      },
+      const classMap = attendanceByClassMap.get(sid);
+      if (!classMap.has(cid)) {
+        classMap.set(cid, {
+          className: classNamesById.get(cid) || 'Lớp khác',
+          isOldClass: cid !== targetClass.class_id.toString(),
+          present: 0,
+          absent: 0,
+        });
+      }
+      const st = attendanceStatsMap.get(sid);
+      const cst = classMap.get(cid);
+      const cnt = grp._count?._all || 0;
+      if (grp.status === 'PRESENT' || grp.status === 'LATE') {
+        st.present += cnt;
+        cst.present += cnt;
+      } else {
+        st.absent += cnt;
+        cst.absent += cnt;
+      }
     });
 
     const studentDailyAssessmentsMap = new Map();
@@ -1595,28 +2081,6 @@ class AssessmentService {
         studentDailyAssessmentsMap.set(sid, []);
       }
       studentDailyAssessmentsMap.get(sid).push(da);
-    });
-
-    // Query planned activities in semester to collect all distinct planned goals per domain
-    const semesterSubThemeActivities = await prisma.subThemeActivity.findMany({
-      where: {
-        class_id: targetClass.class_id,
-        scheduled_date: {
-          gte: semStart,
-          lte: effectiveEnd,
-        },
-      },
-      include: {
-        activity: {
-          include: {
-            content: {
-              include: {
-                goal: true,
-              },
-            },
-          },
-        },
-      },
     });
 
     const semesterClassGoals = new Map();
@@ -1658,13 +2122,6 @@ class AssessmentService {
           });
         }
       }
-    });
-
-    const dbAssessments = await prisma.semesterAssessment.findMany({
-      where: {
-        class_id: targetClass.class_id,
-        semester: sem,
-      },
     });
 
     const map = new Map();
@@ -1737,15 +2194,18 @@ class AssessmentService {
         });
         healthStatus = evalResult.label;
 
-        const hz = healthRec.height_for_age_zscore != null ? Number(healthRec.height_for_age_zscore) : null;
+        const hz =
+          healthRec.height_for_age_zscore != null ? Number(healthRec.height_for_age_zscore) : null;
         if (hz != null && !isNaN(hz)) {
           if (hz < -3) heightStatus = 'Thấp còi độ 2 (nặng)';
           else if (hz < -2) heightStatus = 'Thấp còi độ 1';
           else if (hz > 2) heightStatus = 'Cao hơn tuổi';
         }
 
-        const bz = healthRec.bmi_for_age_zscore != null ? Number(healthRec.bmi_for_age_zscore) : null;
-        const wz = healthRec.weight_for_age_zscore != null ? Number(healthRec.weight_for_age_zscore) : null;
+        const bz =
+          healthRec.bmi_for_age_zscore != null ? Number(healthRec.bmi_for_age_zscore) : null;
+        const wz =
+          healthRec.weight_for_age_zscore != null ? Number(healthRec.weight_for_age_zscore) : null;
         if (bz != null && !isNaN(bz)) {
           if (bz > 3) weightStatus = 'Béo phì';
           else if (bz > 2) weightStatus = 'Thừa cân';
@@ -1771,7 +2231,7 @@ class AssessmentService {
       let presentDays = 0;
       let totalAttDays = 0;
       let attendanceRate = null;
-      if (attStat && (attStat.present + attStat.absent > 0)) {
+      if (attStat && attStat.present + attStat.absent > 0) {
         presentDays = attStat.present;
         totalAttDays = attStat.present + attStat.absent;
         attendanceRate = totalAttDays > 0 ? Math.round((presentDays / totalAttDays) * 100) : null;
@@ -1782,10 +2242,87 @@ class AssessmentService {
       }
 
       // 5 Developmental domains calculations based on DISTINCT Educational Goals
-      const studentDAs = studentDailyAssessmentsMap.get(s._student_id.toString()) || [];
-      const evaluatedDAs = studentDAs.filter(
-        (da) => da.status === 'ACHIEVED' || da.status === 'NOT_ACHIEVED' || da.status === 'OUTSTANDING'
+      const sIdStr = s._student_id.toString();
+      const sEnrs = semEnrollMap.get(sIdStr) || [];
+      const currentTargetEnr = sEnrs.find((se) => se.class_id === targetClass.class_id);
+      const isTransferredStudent = sEnrs.length > 1;
+      const oldEnr = sEnrs.find((se) => se.class_id !== targetClass.class_id);
+
+      // TH2: Transferred AFTER Semester 1 ended (viewing SEMESTER_1 in new class)
+      const isTransferredAfterS1 =
+        sem === 'SEMESTER_1' &&
+        isTransferredStudent &&
+        currentTargetEnr?.enrolled_at &&
+        new Date(currentTargetEnr.enrolled_at) > s1End;
+
+      const oldSemAssList = (allSemAssMap.get(sIdStr) || []).filter(
+        (sa) => sa.class_id !== targetClass.class_id,
       );
+      const frozenOldSemAss = isTransferredAfterS1 ? oldSemAssList[oldSemAssList.length - 1] : null;
+      const isFrozenFromOldClass = Boolean(isTransferredAfterS1 && frozenOldSemAss);
+
+      const studentDAs = studentDailyAssessmentsMap.get(sIdStr) || [];
+      const evaluatedDAs = studentDAs.filter(
+        (da) =>
+          da.status === 'ACHIEVED' || da.status === 'NOT_ACHIEVED' || da.status === 'OUTSTANDING',
+      );
+
+      // Resolve which class each DA occurred in (via enrollment date ranges)
+      const resolveDAClassInfo = (daDate) => {
+        if (!daDate || sEnrs.length === 0) {
+          return { className: targetClass.name, isOldClass: false };
+        }
+        const d = new Date(daDate);
+        const matched = sEnrs.find((se) => {
+          const eD = se.enrolled_at ? new Date(se.enrolled_at) : null;
+          const lD = se.left_at ? new Date(se.left_at) : null;
+          return (!eD || d >= eD) && (!lD || d < lD);
+        });
+        if (matched?.class) {
+          return {
+            className: matched.class.name,
+            isOldClass: matched.class.class_id !== targetClass.class_id,
+          };
+        }
+        return { className: targetClass.name, isOldClass: false };
+      };
+
+      // Personal target goals for transferred students:
+      // Union of planned goals in each class during the student's actual enrollment window in that class (?/80+)
+      let effectiveDomainTargetGoals = domainTargetGoals;
+      if (isTransferredStudent && transferredPlannedActivities.length > 0) {
+        const personalTargets = {
+          PHYSICAL: new Set(),
+          COGNITIVE: new Set(),
+          LANGUAGE: new Set(),
+          SOCIO_EMOTIONAL: new Set(),
+          AESTHETIC: new Set(),
+        };
+        transferredPlannedActivities.forEach((pa) => {
+          const g = pa.activity?.content?.goal;
+          if (!g || !pa.scheduled_date) return;
+          const sched = new Date(pa.scheduled_date);
+          const wasEnrolledThen = sEnrs.some((se) => {
+            if (se.class_id !== pa.class_id) return false;
+            const eD = se.enrolled_at ? new Date(se.enrolled_at) : null;
+            const lD = se.left_at ? new Date(se.left_at) : null;
+            return (!eD || sched >= eD) && (!lD || sched < lD);
+          });
+          if (wasEnrolledThen) {
+            const gid = g.goal_id ? g.goal_id.toString() : null;
+            const dom = g.domain || 'PHYSICAL';
+            if (gid && personalTargets[dom]) personalTargets[dom].add(gid);
+          }
+        });
+        evaluatedDAs.forEach((da) => {
+          const g = da.goal || da.activity?.content?.goal;
+          if (!g) return;
+          const gid = g.goal_id ? g.goal_id.toString() : da.goal_id?.toString();
+          const dom = g.domain || 'PHYSICAL';
+          if (gid && personalTargets[dom]) personalTargets[dom].add(gid);
+        });
+        effectiveDomainTargetGoals = personalTargets;
+      }
 
       const hasEvaluatedGoals = evaluatedDAs.length > 0;
       let domainGoals = null;
@@ -1799,9 +2336,13 @@ class AssessmentService {
       let overallGoalsRate = null;
       let totalAchievedGoals = 0;
       let totalEvaluatedGoals = 0;
+      let needsSupport = false;
+      let hasNotAchieved = false;
+      let isOutstanding = false;
+      const goalHistory = [];
 
       if (hasEvaluatedGoals) {
-        // Group evaluated DAs by DISTINCT goal
+        // Group evaluated DAs by DISTINCT goal, keeping full per-attempt history with class attribution
         const studentGoalMap = new Map();
         evaluatedDAs.forEach((da) => {
           const goal = da.goal || da.activity?.content?.goal;
@@ -1809,29 +2350,107 @@ class AssessmentService {
           const gid = goal.goal_id ? goal.goal_id.toString() : da.goal_id?.toString();
           if (!gid) return;
           const dom = goal.domain || 'PHYSICAL';
-          const isAchieved = da.status === 'ACHIEVED' || da.status === 'OUTSTANDING';
+          const isAchievedAttempt = da.status === 'ACHIEVED' || da.status === 'OUTSTANDING';
+          const classInfo = resolveDAClassInfo(da.assessment_date);
+          const evaluatorName = da.evaluator?.teacher?.full_name || da.evaluator?.username || null;
 
           if (!studentGoalMap.has(gid)) {
-            studentGoalMap.set(gid, { domain: dom, achieved: isAchieved });
-          } else if (isAchieved) {
-            studentGoalMap.get(gid).achieved = true;
+            studentGoalMap.set(gid, {
+              goalId: gid,
+              goalCode: goal.goal_code,
+              title: goal.title,
+              domain: dom,
+              achieved: false,
+              notAchieved: false,
+              outstanding: false,
+              consecutiveNotAchieved: false,
+              attempts: [],
+            });
           }
+          studentGoalMap.get(gid).attempts.push({
+            date: da.assessment_date
+              ? new Date(da.assessment_date).toISOString().slice(0, 10)
+              : null,
+            status: da.status,
+            achieved: isAchievedAttempt,
+            className: classInfo.className,
+            isOldClass: classInfo.isOldClass,
+            evaluatorName,
+          });
+        });
+
+        let hasConsecutiveNotAchieved = false;
+        studentGoalMap.forEach((val) => {
+          const sortedAttempts = [...val.attempts].sort((a, b) =>
+            (a.date || '').localeCompare(b.date || ''),
+          );
+          const totalAttempts = sortedAttempts.length;
+          const notAchievedCount = sortedAttempts.filter((a) => a.status === 'NOT_ACHIEVED').length;
+          const outstandingCount = sortedAttempts.filter((a) => a.status === 'OUTSTANDING').length;
+
+          // > 40% lượt NOT_ACHIEVED => mục tiêu Chưa Đạt (ngưỡng > 40%, không phải >= 40%)
+          const isGoalNotAchieved = totalAttempts > 0 && notAchievedCount / totalAttempts > 0.4;
+          // >= 40% lượt OUTSTANDING (và không bị xếp Chưa Đạt) => mục tiêu Vượt trội
+          const isGoalOutstanding =
+            !isGoalNotAchieved && totalAttempts > 0 && outstandingCount / totalAttempts >= 0.4;
+          // Liên tục chưa đạt ở 2 lượt đánh giá gần nhất
+          const isConsecutive =
+            totalAttempts >= 2 &&
+            sortedAttempts[totalAttempts - 1].status === 'NOT_ACHIEVED' &&
+            sortedAttempts[totalAttempts - 2].status === 'NOT_ACHIEVED';
+
+          val.notAchieved = isGoalNotAchieved;
+          val.achieved = totalAttempts > 0 && !isGoalNotAchieved;
+          val.outstanding = isGoalOutstanding;
+          val.consecutiveNotAchieved = isConsecutive;
+          if (isConsecutive) hasConsecutiveNotAchieved = true;
+          goalHistory.push(val);
         });
 
         const domainCounts = {
-          PHYSICAL: { passed: 0, evaluated: 0, total: domainTargetGoals.PHYSICAL.size },
-          COGNITIVE: { passed: 0, evaluated: 0, total: domainTargetGoals.COGNITIVE.size },
-          LANGUAGE: { passed: 0, evaluated: 0, total: domainTargetGoals.LANGUAGE.size },
-          SOCIO_EMOTIONAL: { passed: 0, evaluated: 0, total: domainTargetGoals.SOCIO_EMOTIONAL.size },
-          AESTHETIC: { passed: 0, evaluated: 0, total: domainTargetGoals.AESTHETIC.size },
+          PHYSICAL: {
+            passed: 0,
+            notAchieved: 0,
+            outstanding: 0,
+            evaluated: 0,
+            total: effectiveDomainTargetGoals.PHYSICAL.size,
+          },
+          COGNITIVE: {
+            passed: 0,
+            notAchieved: 0,
+            outstanding: 0,
+            evaluated: 0,
+            total: effectiveDomainTargetGoals.COGNITIVE.size,
+          },
+          LANGUAGE: {
+            passed: 0,
+            notAchieved: 0,
+            outstanding: 0,
+            evaluated: 0,
+            total: effectiveDomainTargetGoals.LANGUAGE.size,
+          },
+          SOCIO_EMOTIONAL: {
+            passed: 0,
+            notAchieved: 0,
+            outstanding: 0,
+            evaluated: 0,
+            total: effectiveDomainTargetGoals.SOCIO_EMOTIONAL.size,
+          },
+          AESTHETIC: {
+            passed: 0,
+            notAchieved: 0,
+            outstanding: 0,
+            evaluated: 0,
+            total: effectiveDomainTargetGoals.AESTHETIC.size,
+          },
         };
 
-        studentGoalMap.forEach(({ domain, achieved }) => {
+        studentGoalMap.forEach(({ domain, achieved, notAchieved, outstanding }) => {
           if (domainCounts[domain]) {
             domainCounts[domain].evaluated++;
-            if (achieved) {
-              domainCounts[domain].passed++;
-            }
+            if (achieved) domainCounts[domain].passed++;
+            if (notAchieved) domainCounts[domain].notAchieved++;
+            if (outstanding) domainCounts[domain].outstanding++;
           }
         });
 
@@ -1842,8 +2461,43 @@ class AssessmentService {
           if (targetTotal === 0 && dc.evaluated === 0) return null;
           const effectiveTotal = targetTotal > 0 ? targetTotal : dc.evaluated;
           const rate = Math.round((dc.passed / effectiveTotal) * 100);
-          return { rate, achieved: dc.passed, total: effectiveTotal, targetTotal: effectiveTotal };
+          return {
+            rate,
+            achieved: dc.passed,
+            evaluated: dc.evaluated,
+            notAchieved: dc.notAchieved,
+            outstanding: dc.outstanding,
+            total: effectiveTotal,
+            targetTotal: effectiveTotal,
+          };
         };
+
+        const domainStatsList = Object.values(domainCounts);
+        const evaluatedGoalsSum = domainStatsList.reduce((sum, dc) => sum + dc.evaluated, 0);
+        const notAchievedGoalsSum = domainStatsList.reduce((sum, dc) => sum + dc.notAchieved, 0);
+        const supportThresholdDomains = domainStatsList.filter(
+          (dc) => dc.evaluated > 0 && dc.notAchieved / dc.evaluated >= 0.2,
+        );
+        const domainsWithNotAchieved = domainStatsList.filter((dc) => dc.notAchieved > 0);
+        const outstandingThresholdDomains = domainStatsList.filter(
+          (dc) => dc.evaluated > 0 && dc.outstanding / dc.evaluated >= 0.3,
+        );
+        const domainsWithOutstanding = domainStatsList.filter((dc) => dc.outstanding > 0);
+
+        hasNotAchieved = notAchievedGoalsSum > 0;
+        needsSupport =
+          evaluatedGoalsSum > 0 &&
+          (notAchievedGoalsSum / evaluatedGoalsSum >= 0.2 ||
+            supportThresholdDomains.length >= 1 ||
+            domainsWithNotAchieved.length >= 2 ||
+            hasConsecutiveNotAchieved);
+        const needsFullSupport = needsSupport && domainsWithNotAchieved.length >= 2;
+        isOutstanding =
+          !needsSupport &&
+          evaluatedGoalsSum > 0 &&
+          notAchievedGoalsSum === 0 &&
+          (outstandingThresholdDomains.length >= 1 || domainsWithOutstanding.length >= 2);
+        const isComprehensiveOutstanding = isOutstanding && domainsWithOutstanding.length >= 2;
 
         const phys = calcDomain('PHYSICAL');
         const cogn = calcDomain('COGNITIVE');
@@ -1867,14 +2521,132 @@ class AssessmentService {
           aesthetic: aest,
         };
 
-        const ratedList = [domains.physical, domains.cognitive, domains.language, domains.socioEmotional, domains.aesthetic].filter((v) => v !== null);
-        overallGoalsRate = ratedList.length > 0 ? Math.round(ratedList.reduce((a, b) => a + b, 0) / ratedList.length) : null;
-        totalAchievedGoals = (phys?.achieved || 0) + (cogn?.achieved || 0) + (lang?.achieved || 0) + (soci?.achieved || 0) + (aest?.achieved || 0);
-        totalEvaluatedGoals = (phys?.total || 0) + (cogn?.total || 0) + (lang?.total || 0) + (soci?.total || 0) + (aest?.total || 0);
+        const ratedList = [
+          domains.physical,
+          domains.cognitive,
+          domains.language,
+          domains.socioEmotional,
+          domains.aesthetic,
+        ].filter((v) => v !== null);
+        overallGoalsRate =
+          ratedList.length > 0
+            ? Math.round(ratedList.reduce((a, b) => a + b, 0) / ratedList.length)
+            : null;
+        totalAchievedGoals =
+          (phys?.achieved || 0) +
+          (cogn?.achieved || 0) +
+          (lang?.achieved || 0) +
+          (soci?.achieved || 0) +
+          (aest?.achieved || 0);
+        totalEvaluatedGoals =
+          (phys?.total || 0) +
+          (cogn?.total || 0) +
+          (lang?.total || 0) +
+          (soci?.total || 0) +
+          (aest?.total || 0);
       }
 
-      const savedNote = existing?.teacher_notes;
+      const savedNote = isFrozenFromOldClass
+        ? frozenOldSemAss.teacher_notes
+        : existing?.teacher_notes;
       const hasSavedNote = typeof savedNote === 'string' && savedNote.trim().length > 0;
+      const attClassBreakdown = Array.from(
+        (attendanceByClassMap.get(sIdStr) || new Map()).values(),
+      ).map((c) => ({
+        className: c.className,
+        isOldClass: c.isOldClass,
+        present: c.present,
+        total: c.present + c.absent,
+      }));
+
+      let transferGoalSummary = null;
+      if (isTransferredStudent) {
+        const classTotalGoals =
+          domainTargetGoals.PHYSICAL.size +
+          domainTargetGoals.COGNITIVE.size +
+          domainTargetGoals.LANGUAGE.size +
+          domainTargetGoals.SOCIO_EMOTIONAL.size +
+          domainTargetGoals.AESTHETIC.size;
+        const studentTotalGoals =
+          effectiveDomainTargetGoals.PHYSICAL.size +
+          effectiveDomainTargetGoals.COGNITIVE.size +
+          effectiveDomainTargetGoals.LANGUAGE.size +
+          effectiveDomainTargetGoals.SOCIO_EMOTIONAL.size +
+          effectiveDomainTargetGoals.AESTHETIC.size;
+
+        const allClassGoalIds = new Set([
+          ...domainTargetGoals.PHYSICAL,
+          ...domainTargetGoals.COGNITIVE,
+          ...domainTargetGoals.LANGUAGE,
+          ...domainTargetGoals.SOCIO_EMOTIONAL,
+          ...domainTargetGoals.AESTHETIC,
+        ]);
+        const allStudentGoalIds = new Set([
+          ...effectiveDomainTargetGoals.PHYSICAL,
+          ...effectiveDomainTargetGoals.COGNITIVE,
+          ...effectiveDomainTargetGoals.LANGUAGE,
+          ...effectiveDomainTargetGoals.SOCIO_EMOTIONAL,
+          ...effectiveDomainTargetGoals.AESTHETIC,
+        ]);
+        let missedGoalsCount = 0;
+        allClassGoalIds.forEach((gid) => {
+          if (!allStudentGoalIds.has(gid)) missedGoalsCount++;
+        });
+
+        transferGoalSummary = {
+          classTotalGoals,
+          studentTotalGoals,
+          missedGoalsCount,
+          perDomain: {
+            physical: {
+              label: 'Thể chất',
+              studentTotal: effectiveDomainTargetGoals.PHYSICAL.size,
+              classTotal: domainTargetGoals.PHYSICAL.size,
+              diff: Math.max(
+                0,
+                domainTargetGoals.PHYSICAL.size - effectiveDomainTargetGoals.PHYSICAL.size,
+              ),
+            },
+            cognitive: {
+              label: 'Nhận thức',
+              studentTotal: effectiveDomainTargetGoals.COGNITIVE.size,
+              classTotal: domainTargetGoals.COGNITIVE.size,
+              diff: Math.max(
+                0,
+                domainTargetGoals.COGNITIVE.size - effectiveDomainTargetGoals.COGNITIVE.size,
+              ),
+            },
+            language: {
+              label: 'Ngôn ngữ',
+              studentTotal: effectiveDomainTargetGoals.LANGUAGE.size,
+              classTotal: domainTargetGoals.LANGUAGE.size,
+              diff: Math.max(
+                0,
+                domainTargetGoals.LANGUAGE.size - effectiveDomainTargetGoals.LANGUAGE.size,
+              ),
+            },
+            socioEmotional: {
+              label: 'TC - KNXH',
+              studentTotal: effectiveDomainTargetGoals.SOCIO_EMOTIONAL.size,
+              classTotal: domainTargetGoals.SOCIO_EMOTIONAL.size,
+              diff: Math.max(
+                0,
+                domainTargetGoals.SOCIO_EMOTIONAL.size -
+                  effectiveDomainTargetGoals.SOCIO_EMOTIONAL.size,
+              ),
+            },
+            aesthetic: {
+              label: 'Thẩm mỹ',
+              studentTotal: effectiveDomainTargetGoals.AESTHETIC.size,
+              classTotal: domainTargetGoals.AESTHETIC.size,
+              diff: Math.max(
+                0,
+                domainTargetGoals.AESTHETIC.size - effectiveDomainTargetGoals.AESTHETIC.size,
+              ),
+            },
+          },
+        };
+      }
 
       return {
         id: s.id,
@@ -1882,12 +2654,26 @@ class AssessmentService {
         name: s.name,
         gender: s.gender,
         semester: sem,
+        isTransferredStudent,
+        isFrozenFromOldClass,
+        sourceClassName: frozenOldSemAss?.class?.name || oldEnr?.class?.name || null,
+        transferDate: currentTargetEnr?.enrolled_at
+          ? new Date(currentTargetEnr.enrolled_at).toISOString().slice(0, 10)
+          : null,
+        transferGoalSummary,
+        goalHistory,
         attendance: {
           presentDays,
-          totalDays: attendanceRate !== null ? (totalAttDays || totalSchoolDays) : 0,
+          totalDays: attendanceRate !== null ? totalAttDays || totalSchoolDays : 0,
           rate: attendanceRate,
+          breakdown: attClassBreakdown,
         },
         hasEvaluatedGoals,
+        needsSupport,
+        needsFullSupport: false,
+        hasNotAchieved,
+        isOutstanding,
+        isComprehensiveOutstanding: false,
         domains: {
           physical: domains.physical,
           cognitive: domains.cognitive,
@@ -1900,7 +2686,10 @@ class AssessmentService {
           ? {
               achieved: totalAchievedGoals,
               total: totalEvaluatedGoals,
-              rate: totalEvaluatedGoals > 0 ? Math.round((totalAchievedGoals / totalEvaluatedGoals) * 100) : 0,
+              rate:
+                totalEvaluatedGoals > 0
+                  ? Math.round((totalAchievedGoals / totalEvaluatedGoals) * 100)
+                  : 0,
             }
           : null,
         overallGoalsRate,
@@ -1910,16 +2699,24 @@ class AssessmentService {
           weightStatus,
           height: healthRec?.height ? Number(healthRec.height) : null,
           weight: healthRec?.weight ? Number(healthRec.weight) : null,
-          heightZ: healthRec?.height_for_age_zscore ? Number(healthRec.height_for_age_zscore) : null,
-          weightZ: healthRec?.weight_for_age_zscore ? Number(healthRec.weight_for_age_zscore) : null,
+          heightZ: healthRec?.height_for_age_zscore
+            ? Number(healthRec.height_for_age_zscore)
+            : null,
+          weightZ: healthRec?.weight_for_age_zscore
+            ? Number(healthRec.weight_for_age_zscore)
+            : null,
           bmiZ: healthRec?.bmi_for_age_zscore ? Number(healthRec.bmi_for_age_zscore) : null,
           examLabel,
           examDate: examDateFormatted,
         },
         teacherNotes: hasSavedNote ? savedNote : '',
         isEvaluated: hasSavedNote,
-        isPublished: Boolean(existing?.is_published),
-        updatedAt: existing?.updated_at ? existing.updated_at.toISOString() : null,
+        isPublished: isFrozenFromOldClass
+          ? Boolean(frozenOldSemAss.is_published)
+          : Boolean(existing?.is_published),
+        updatedAt: (isFrozenFromOldClass ? frozenOldSemAss?.updated_at : existing?.updated_at)
+          ? (isFrozenFromOldClass ? frozenOldSemAss.updated_at : existing.updated_at).toISOString()
+          : null,
       };
     });
 
@@ -1958,7 +2755,12 @@ class AssessmentService {
   /**
    * Save Semester Assessments
    */
-  async saveSemesterAssessments({ classId, semester = 'SEMESTER_1', records = [], evaluatedBy = 40 }) {
+  async saveSemesterAssessments({
+    classId,
+    semester = 'SEMESTER_1',
+    records = [],
+    evaluatedBy = 40,
+  }) {
     const sem = semester === 'SEMESTER_2' ? 'SEMESTER_2' : 'SEMESTER_1';
     const targetClass = await this.resolveClass(classId);
     const cId = targetClass.class_id;
@@ -2072,7 +2874,10 @@ class AssessmentService {
             }
           }
         } catch (e) {
-          logger.warn({ error: e.message }, 'Failed to emit publish notifications for monthly assessment');
+          logger.warn(
+            { error: e.message },
+            'Failed to emit publish notifications for monthly assessment',
+          );
         }
       })();
     }
@@ -2090,7 +2895,12 @@ class AssessmentService {
   /**
    * Publish / Unpublish Semester Assessments for the whole class
    */
-  async publishSemesterAssessments({ classId, semester = 'SEMESTER_1', isPublished = true, publishedBy = 40 }) {
+  async publishSemesterAssessments({
+    classId,
+    semester = 'SEMESTER_1',
+    isPublished = true,
+    publishedBy = 40,
+  }) {
     const targetClass = await this.resolveClass(classId);
     const cId = targetClass.class_id;
     const sem = semester === 'SEMESTER_2' ? 'SEMESTER_2' : 'SEMESTER_1';
@@ -2134,7 +2944,10 @@ class AssessmentService {
             }
           }
         } catch (e) {
-          logger.warn({ error: e.message }, 'Failed to emit publish notifications for semester assessment');
+          logger.warn(
+            { error: e.message },
+            'Failed to emit publish notifications for semester assessment',
+          );
         }
       })();
     }

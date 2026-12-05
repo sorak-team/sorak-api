@@ -1,5 +1,6 @@
 import prisma from '../config/prisma.js';
 import { BadRequest, NotFound } from '../utils/http-error.js';
+import logger from '../utils/logger.js';
 import { validatePickupQuota, getStudentPickupQuotaInfo } from '../utils/pickup-quota.helper.js';
 import { notificationService } from './notification.service.js';
 import { TIMETABLE_DAYS, TIMETABLE_SLOTS } from './mock-data.js';
@@ -12,9 +13,30 @@ import {
   formatDateDMY,
 } from '../utils/excel.helper.js';
 
-function resolveAcademicWeekDates(weekId) {
+function resolveAcademicWeekDates(weekId, schoolYear = null) {
   if (!weekId) return null;
-  const startMonday = new Date(Date.UTC(2026, 8, 7)); // 07 Sep 2026 (Month 8 in 0-indexed JS Date: Monday 07/09/2026)
+
+  let startYear = 2026;
+  if (schoolYear) {
+    if (schoolYear.start_date || schoolYear.startDate) {
+      const dt = new Date(schoolYear.start_date || schoolYear.startDate);
+      if (!isNaN(dt.getTime())) {
+        startYear = dt.getFullYear();
+      }
+    } else if (schoolYear.name) {
+      const match = String(schoolYear.name).match(/(\d{4})/);
+      if (match) {
+        startYear = parseInt(match[1], 10);
+      }
+    }
+  }
+
+  // Khai giảng vào Thứ Hai đầu tiên của tháng 9
+  const firstSep = new Date(Date.UTC(startYear, 8, 1));
+  const dayOfWeek = firstSep.getUTCDay(); // 0 is Sunday, 1 is Monday
+  const daysUntilMonday = dayOfWeek === 1 ? 0 : dayOfWeek === 0 ? 1 : 8 - dayOfWeek;
+  const startMonday = new Date(Date.UTC(startYear, 8, 1 + daysUntilMonday));
+
   for (let i = 1; i <= 39; i++) {
     let id = `w-${i}`;
     if (i === 1) id = 'w-sep-1';
@@ -86,7 +108,14 @@ class AttendanceService {
   /**
    * Get attendance & teacher weekly timetable overview querying live PostgreSQL
    */
-  async getTimetableOverview({ classId, week = '12/10 - 18/10/2026', date, startDate, endDate, weekId }) {
+  async getTimetableOverview({
+    classId,
+    week = '12/10 - 18/10/2026',
+    date,
+    startDate,
+    endDate,
+    weekId,
+  }) {
     // 1. Resolve class from database
     let targetClass = null;
     if (classId) {
@@ -106,18 +135,34 @@ class AttendanceService {
     }
 
     // 2. Resolve target date (e.g. today or requested date)
-    const targetDateStr = date || new Date().toISOString().slice(0, 10);
+    const resolvedWeek = weekId ? resolveAcademicWeekDates(weekId, targetClass?.school_year) : null;
+    let targetDateStr = date;
+    if (!targetDateStr) {
+      if (startDate) {
+        targetDateStr = startDate;
+      } else if (resolvedWeek?.startDate) {
+        targetDateStr = resolvedWeek.startDate;
+      } else if (targetClass?.school_year?.start_date) {
+        targetDateStr = new Date(targetClass.school_year.start_date).toISOString().slice(0, 10);
+      } else {
+        targetDateStr = new Date().toISOString().slice(0, 10);
+      }
+    }
     const targetDate = new Date(`${targetDateStr}T00:00:00.000Z`);
     const targetDateStart = new Date(`${targetDateStr}T00:00:00.000Z`);
     const targetDateEnd = new Date(`${targetDateStr}T23:59:59.999Z`);
 
-    // 2.1 Fetch enrolled students active on targetDate (only active ENROLLED students)
+    const isClassYearEnded =
+      targetClass.school_year?.status === 'COMPLETED' ||
+      targetClass.school_year?.status === 'ENDED';
+
+    // 2.1 Fetch enrolled students active on targetDate, plus transferred-in students (for past-date history with old-class note)
+    //     and transferred-out students when viewing dates before they left.
     const rawEnrollments = await prisma.studentEnrollment.findMany({
       where: {
         class_id: targetClass.class_id,
         student: { deleted_at: null },
-        status: 'ENROLLED',
-        left_at: null,
+        status: { in: ['ENROLLED', 'COMPLETED', 'TRANSFERRED_CLASS'] },
       },
       include: {
         student: true,
@@ -125,44 +170,27 @@ class AttendanceService {
       orderBy: { student: { student_code: 'asc' } },
     });
 
-    // Query students who already have attendance records in this class on this date
-    const existingAtts = await prisma.attendance.findMany({
-      where: {
-        class_id: targetClass.class_id,
-        date: { gte: targetDateStart, lte: targetDateEnd },
-        deleted_at: null,
-      },
-      select: { student_id: true },
-    });
-    const existingAttSet = new Set(existingAtts.map((a) => a.student_id.toString()));
-
     const enrollments = [];
     for (const enr of rawEnrollments) {
-      const sId = enr.student_id.toString();
-      if (existingAttSet.has(sId)) {
-        enrollments.push(enr);
-        continue;
-      }
-      if (enr.enrolled_at) {
-        if (new Date(enr.enrolled_at) <= targetDateEnd) {
+      if (isClassYearEnded) {
+        if (
+          enr.status !== 'TRANSFERRED_CLASS' ||
+          (enr.left_at && new Date(enr.left_at) > targetDateStart)
+        ) {
           enrollments.push(enr);
         }
         continue;
       }
-      const inOtherClass = await prisma.studentEnrollment.findFirst({
-        where: {
-          student_id: enr.student_id,
-          class_id: { not: targetClass.class_id },
-          enrolled_at: { lte: targetDateEnd },
-          OR: [
-            { left_at: null },
-            { left_at: { gt: targetDateStart } },
-          ],
-        },
-      });
-      if (!inOtherClass) {
-        enrollments.push(enr);
+      if (enr.status === 'TRANSFERRED_CLASS') {
+        const leftAt = enr.left_at ? new Date(enr.left_at) : null;
+        const enrolledAt = enr.enrolled_at ? new Date(enr.enrolled_at) : null;
+        if (leftAt && leftAt > targetDateStart && (!enrolledAt || enrolledAt <= targetDateEnd)) {
+          enrollments.push(enr);
+        }
+        continue;
       }
+      // Currently ENROLLED/COMPLETED in this class: always include (even on past dates before transfer-in)
+      enrollments.push(enr);
     }
 
     // 3. Query all dates in DB that actually have attendance records for this class
@@ -216,20 +244,29 @@ class AttendanceService {
       });
     }
 
-    // 4. Fetch real attendance records for this class & date
+    // 4. Fetch real attendance records for enrolled students on targetDate (including old-class records)
     const studentIds = enrollments.map((e) => e.student_id);
     const attendanceRecords = await prisma.attendance.findMany({
       where: {
-        class_id: targetClass.class_id,
         student_id: { in: studentIds },
         date: targetDate,
         deleted_at: null,
+      },
+      include: {
+        class: { select: { class_id: true, name: true } },
+        check_in_staff: { select: { username: true, teacher: { select: { full_name: true } } } },
+        check_out_staff: { select: { username: true, teacher: { select: { full_name: true } } } },
       },
     });
 
     const attendanceMap = new Map();
     attendanceRecords.forEach((att) => {
-      attendanceMap.set(att.student_id.toString(), att);
+      const sid = att.student_id.toString();
+      const existing = attendanceMap.get(sid);
+      // Prefer current targetClass record if multiple exist on the same day
+      if (!existing || att.class_id === targetClass.class_id) {
+        attendanceMap.set(sid, att);
+      }
     });
 
     // 5.1 Fetch real health assessments for this class & date
@@ -266,81 +303,126 @@ class AttendanceService {
     const isHealthRecorded = Boolean(healthRecords.length > 0 && enrollments.length > 0);
     const presentStudentsCount = attendanceRecords.filter((att) => att.status === 'PRESENT').length;
     const dismissedPresentCount = attendanceRecords.filter(
-      (att) => att.status === 'PRESENT' && att.check_out_time !== null
+      (att) => att.status === 'PRESENT' && att.check_out_time !== null,
     ).length;
     const isDismissalRecorded = Boolean(
-      presentStudentsCount > 0 && dismissedPresentCount === presentStudentsCount
+      presentStudentsCount > 0 && dismissedPresentCount === presentStudentsCount,
     );
 
     // 6. Map students with live attendance & health records
     const targetDateMidnight = new Date(
-      Date.UTC(targetDate.getUTCFullYear(), targetDate.getUTCMonth(), targetDate.getUTCDate())
+      Date.UTC(targetDate.getUTCFullYear(), targetDate.getUTCMonth(), targetDate.getUTCDate()),
     );
 
-    const students = enrollments.map((enr) => {
-      // Check transfer & enrollment cutoffs against targetDate
-      if (enr.left_at) {
-        const leftAtMidnight = new Date(
-          Date.UTC(enr.left_at.getUTCFullYear(), enr.left_at.getUTCMonth(), enr.left_at.getUTCDate())
-        );
-        // Từ ngày chuyển có hiệu lực: không hiển thị học sinh trong lớp cũ
-        if (targetDateMidnight >= leftAtMidnight) {
-          return null;
+    const students = enrollments
+      .map((enr) => {
+        // Check transfer & enrollment cutoffs against targetDate
+        if (enr.left_at) {
+          const leftAtMidnight = new Date(
+            Date.UTC(
+              enr.left_at.getUTCFullYear(),
+              enr.left_at.getUTCMonth(),
+              enr.left_at.getUTCDate(),
+            ),
+          );
+          // Từ ngày chuyển có hiệu lực: không hiển thị học sinh trong lớp cũ
+          if (targetDateMidnight >= leftAtMidnight) {
+            return null;
+          }
         }
-      }
 
-      if (enr.enrolled_at) {
-        const enrolledAtMidnight = new Date(
-          Date.UTC(enr.enrolled_at.getUTCFullYear(), enr.enrolled_at.getUTCMonth(), enr.enrolled_at.getUTCDate())
-        );
-        // Trước ngày nhập học: chưa vào lớp này
-        if (targetDateMidnight < enrolledAtMidnight) {
-          return null;
+        const st = enr.student;
+        const att = attendanceMap.get(st.student_id.toString());
+        const h = healthMap.get(st.student_id.toString());
+
+        if (enr.enrolled_at) {
+          const enrolledAtMidnight = new Date(
+            Date.UTC(
+              enr.enrolled_at.getUTCFullYear(),
+              enr.enrolled_at.getUTCMonth(),
+              enr.enrolled_at.getUTCDate(),
+            ),
+          );
+          // Trước ngày chuyển đến: chỉ hiện nếu có dữ liệu điểm danh từ lớp cũ
+          if (
+            targetDateMidnight < enrolledAtMidnight &&
+            (!att || att.class_id === targetClass.class_id)
+          ) {
+            return null;
+          }
         }
-      }
 
-      const st = enr.student;
-      const att = attendanceMap.get(st.student_id.toString());
-      const h = healthMap.get(st.student_id.toString());
+        const rawStatus = att ? att.status : isDateRecorded ? 'PRESENT' : 'UNRECORDED';
+        const status =
+          rawStatus === 'PRESENT' ? 'PRESENT' : rawStatus === 'UNRECORDED' ? 'PRESENT' : 'ABSENT';
+        const reason =
+          att?.notes ||
+          att?.absence_reason ||
+          (rawStatus === 'EXCUSED_ABSENCE' ? 'Nghỉ có phép' : '');
 
-      const rawStatus = att ? att.status : (isDateRecorded ? 'PRESENT' : 'UNRECORDED');
-      const status = rawStatus === 'PRESENT' ? 'PRESENT' : (rawStatus === 'UNRECORDED' ? 'PRESENT' : 'ABSENT');
-      const reason = att?.notes || att?.absence_reason || (rawStatus === 'EXCUSED_ABSENCE' ? 'Nghỉ có phép' : '');
-
-      return {
-        id: st.public_id || st.student_id.toString(),
-        code: st.student_code,
-        name: st.full_name,
-        gender: st.gender,
-        status,
-        rawStatus,
-        isAbsent: rawStatus === 'EXCUSED_ABSENCE' || rawStatus === 'UNEXCUSED_ABSENCE' || rawStatus === 'ABSENT' || status === 'ABSENT',
-        reason,
-        note: reason,
-        notes: reason,
-        // Trước ngày chuyển có hiệu lực: giữ nguyên trạng thái học sinh bình thường, không gắn mác "Đã chuyển lớp"
-        isTransferred: false,
-        leftAt: enr.left_at,
-        checkInTime: att?.check_in_time || null,
-        checkOutTime: att?.check_out_time || null,
-        pickupPerson: att?.pickup_person_name || '',
-        height: h ? Number(h.height) : '',
-        weight: h ? Number(h.weight) : '',
-        bmi: h ? Number(h.bmi) : '',
-        healthNote: h?.notes || '',
-      };
-    }).filter(Boolean);
+        return {
+          id: st.public_id || st.student_id.toString(),
+          code: st.student_code,
+          name: st.full_name,
+          gender: st.gender,
+          status,
+          rawStatus,
+          isAbsent:
+            rawStatus === 'EXCUSED_ABSENCE' ||
+            rawStatus === 'UNEXCUSED_ABSENCE' ||
+            rawStatus === 'ABSENT' ||
+            status === 'ABSENT',
+          reason,
+          note: reason,
+          notes: reason,
+          // Trước ngày chuyển có hiệu lực: giữ nguyên trạng thái học sinh bình thường, không gắn mác "Đã chuyển lớp"
+          isTransferred: false,
+          leftAt: enr.left_at,
+          isFromOldClass: Boolean(att && att.class_id !== targetClass.class_id),
+          sourceClassName:
+            att && att.class_id !== targetClass.class_id ? att.class?.name || null : null,
+          readOnly: Boolean(att && att.class_id !== targetClass.class_id),
+          checkInByName:
+            att?.check_in_staff?.teacher?.full_name || att?.check_in_staff?.username || null,
+          checkOutByName:
+            att?.check_out_staff?.teacher?.full_name || att?.check_out_staff?.username || null,
+          checkInTime: att?.check_in_time || null,
+          checkOutTime: att?.check_out_time || null,
+          pickupPerson: att?.pickup_person_name || '',
+          height: h ? Number(h.height) : '',
+          weight: h ? Number(h.weight) : '',
+          bmi: h ? Number(h.bmi) : '',
+          healthNote: h?.notes || '',
+        };
+      })
+      .filter(Boolean);
 
     const presentCount = students.filter((s) => s.status === 'PRESENT').length;
     const absentCount = students.filter((s) => s.status === 'ABSENT').length;
 
-    // 6. Fetch real scheduled activities for this class from database (sub_theme_activities)
+    // 6. Fetch real scheduled activities for this class from database (ONLY for BGH-approved themes: status === 'APPROVED')
+    const approvedPlans = await prisma.classThemePlan.findMany({
+      where: {
+        class_id: targetClass.class_id,
+        status: 'APPROVED',
+      },
+      select: { theme_id: true },
+    });
+    const approvedThemeIds = approvedPlans.map((p) => p.theme_id);
+
     const slotWhere = {
       class_id: targetClass.class_id,
+      sub_theme: {
+        theme_id: { in: approvedThemeIds },
+      },
     };
 
-    const effectiveStartDate = startDate || (weekId ? resolveAcademicWeekDates(weekId)?.startDate : null);
-    const effectiveEndDate = endDate || (weekId ? resolveAcademicWeekDates(weekId)?.endDate : null);
+    const effectiveStartDate =
+      startDate ||
+      (weekId ? resolveAcademicWeekDates(weekId, targetClass?.school_year)?.startDate : null);
+    const effectiveEndDate =
+      endDate ||
+      (weekId ? resolveAcademicWeekDates(weekId, targetClass?.school_year)?.endDate : null);
 
     if (effectiveStartDate && effectiveEndDate) {
       const sDate = new Date(`${effectiveStartDate}T00:00:00.000Z`);
@@ -367,11 +449,51 @@ class AttendanceService {
           },
         },
       },
-      orderBy: [
-        { scheduled_date: 'asc' },
-        { order_index: 'asc' },
-      ],
+      orderBy: [{ scheduled_date: 'asc' }, { order_index: 'asc' }],
     });
+
+    // Check daily_assessments so slots inserted directly into DB are also recognized as evaluated
+    const assessedSlotIdSet = new Set();
+    const assessedActivityDateSet = new Set();
+    const enrolledStudentIds = enrollments.map((e) => e.student_id).filter(Boolean);
+    if (scheduledRecords.length > 0 && enrolledStudentIds.length > 0) {
+      const activityIds = [...new Set(scheduledRecords.map((r) => r.activity_id).filter(Boolean))];
+      const slotIds = scheduledRecords.map((r) => r.id).filter(Boolean);
+      if (activityIds.length > 0 || slotIds.length > 0) {
+        const dbAssessments = await prisma.dailyAssessment.findMany({
+          where: {
+            student_id: { in: enrolledStudentIds },
+            OR: [
+              ...(slotIds.length > 0 ? [{ sub_theme_activity_id: { in: slotIds } }] : []),
+              ...(activityIds.length > 0
+                ? [
+                    {
+                      sub_theme_activity_id: null,
+                      activity_id: { in: activityIds },
+                      ...(slotWhere.scheduled_date ? { assessment_date: slotWhere.scheduled_date } : {}),
+                    },
+                  ]
+                : []),
+            ],
+          },
+          select: {
+            sub_theme_activity_id: true,
+            activity_id: true,
+            assessment_date: true,
+          },
+        });
+        dbAssessments.forEach((da) => {
+          if (da.sub_theme_activity_id) {
+            assessedSlotIdSet.add(da.sub_theme_activity_id.toString());
+          } else {
+            const dStr = da.assessment_date ? da.assessment_date.toISOString().slice(0, 10) : '';
+            if (da.activity_id && dStr) {
+              assessedActivityDateSet.add(`${da.activity_id.toString()}_${dStr}`);
+            }
+          }
+        });
+      }
+    }
 
     const dayKeyMap = {
       MONDAY: 'T2',
@@ -401,13 +523,20 @@ class AttendanceService {
       const act = rec.activity;
       const content = act?.content;
       const goal = content?.goal;
+      const hasDbAssessment =
+        assessedSlotIdSet.has(rec.id.toString()) ||
+        (dateStr ? assessedActivityDateSet.has(`${rec.activity_id.toString()}_${dateStr}`) : false);
+      const resolvedStatus =
+        rec.status === 'COMPLETED' || hasDbAssessment ? 'COMPLETED' : rec.status;
 
       return {
         id: rec.id.toString(),
         activityId: rec.activity_id.toString(),
         subThemeId: rec.sub_theme_id ? rec.sub_theme_id.toString() : '',
         subThemeName: rec.sub_theme?.name || '',
-        themeId: rec.sub_theme?.theme_id ? rec.sub_theme.theme_id.toString() : (rec.sub_theme?.theme?.public_id || ''),
+        themeId: rec.sub_theme?.theme_id
+          ? rec.sub_theme.theme_id.toString()
+          : rec.sub_theme?.theme?.public_id || '',
         themeName: rec.sub_theme?.theme?.name || '',
         day: dayKey,
         dayKey,
@@ -421,8 +550,9 @@ class AttendanceService {
         date: dateFormatted,
         fullDate: dateStr,
         notes: rec.notes || '',
-        status: rec.status,
-        statusLabel: rec.status === 'COMPLETED' ? 'Đã hoàn thành' : 'Đã xếp lịch',
+        status: resolvedStatus,
+        isEvaluated: resolvedStatus === 'COMPLETED',
+        statusLabel: resolvedStatus === 'COMPLETED' ? 'Đã hoàn thành' : 'Đã xếp lịch',
         objective: act?.objective || '',
         planObjective: act?.objective || '',
         preparation: act?.preparation || '',
@@ -434,21 +564,23 @@ class AttendanceService {
         goalTitle: goal?.title || '',
         indicatorCode: goal?.indicator_code || '',
         contentTitle: content?.title || '',
-        criteria: act ? {
-          domain: goal?.domain || '',
-          goal: goal?.goal_code ? `${goal.goal_code} - ${goal.title || ''}` : '',
-          goalCode: goal?.goal_code || '',
-          goalTitle: goal?.title || '',
-          indicator: goal?.indicator_code || '',
-          indicatorCode: goal?.indicator_code || '',
-          content: content?.title || '',
-          objective: act.objective || '',
-          planObjective: act.objective || '',
-          preparation: act.preparation || '',
-          procedure: act.procedure || '',
-          expectedAssessment: act.evaluation_criteria || '',
-          evaluationCriteria: act.evaluation_criteria || '',
-        } : null,
+        criteria: act
+          ? {
+              domain: goal?.domain || '',
+              goal: goal?.goal_code ? `${goal.goal_code} - ${goal.title || ''}` : '',
+              goalCode: goal?.goal_code || '',
+              goalTitle: goal?.title || '',
+              indicator: goal?.indicator_code || '',
+              indicatorCode: goal?.indicator_code || '',
+              content: content?.title || '',
+              objective: act.objective || '',
+              planObjective: act.objective || '',
+              preparation: act.preparation || '',
+              procedure: act.procedure || '',
+              expectedAssessment: act.evaluation_criteria || '',
+              evaluationCriteria: act.evaluation_criteria || '',
+            }
+          : null,
       };
     });
 
@@ -521,7 +653,9 @@ class AttendanceService {
             activeTheme = {
               id: foundTheme.public_id || foundTheme.theme_id?.toString(),
               name: foundTheme.name,
-              startDate: foundTheme.start_date ? foundTheme.start_date.toISOString().slice(0, 10) : null,
+              startDate: foundTheme.start_date
+                ? foundTheme.start_date.toISOString().slice(0, 10)
+                : null,
               endDate: foundTheme.end_date ? foundTheme.end_date.toISOString().slice(0, 10) : null,
             };
           }
@@ -530,14 +664,18 @@ class AttendanceService {
             activeSubTheme = {
               id: foundSubTheme.public_id || foundSubTheme.sub_theme_id?.toString(),
               name: foundSubTheme.name,
-              startDate: foundSubTheme.start_date ? foundSubTheme.start_date.toISOString().slice(0, 10) : null,
-              endDate: foundSubTheme.end_date ? foundSubTheme.end_date.toISOString().slice(0, 10) : null,
+              startDate: foundSubTheme.start_date
+                ? foundSubTheme.start_date.toISOString().slice(0, 10)
+                : null,
+              endDate: foundSubTheme.end_date
+                ? foundSubTheme.end_date.toISOString().slice(0, 10)
+                : null,
             };
           }
         }
       }
     } catch (err) {
-      console.warn('Failed to resolve theme and sub-theme for timetable overview:', err);
+      logger.warn({ err }, 'Failed to resolve theme and sub-theme for timetable overview');
     }
 
     // 8. Query school year calendar holidays & events
@@ -552,8 +690,9 @@ class AttendanceService {
       });
 
       holidays = dbHolidays.map((h) => {
-        const isExplicitEvent = (h.description || '').includes('[SỰ KIỆN]') || (h.description || '').includes('[EVENT]');
-        const itemType = isExplicitEvent ? 'EVENT' : (h.is_teaching_allowed ? 'EVENT' : 'HOLIDAY');
+        const isExplicitEvent =
+          (h.description || '').includes('[SỰ KIỆN]') || (h.description || '').includes('[EVENT]');
+        const itemType = isExplicitEvent ? 'EVENT' : h.is_teaching_allowed ? 'EVENT' : 'HOLIDAY';
         return {
           id: h.public_id,
           name: h.name,
@@ -566,7 +705,7 @@ class AttendanceService {
         };
       });
     } catch (err) {
-      console.warn('Failed to fetch holidays for timetable overview:', err);
+      logger.warn({ err }, 'Failed to fetch holidays for timetable overview');
     }
 
     // Check if Saturday is a make-up day in this week and mirror slots if empty
@@ -580,7 +719,8 @@ class AttendanceService {
 
     if (makeupHoliday && !dbSlots.some((s) => s.day === 'T7')) {
       const origSlots = dbSlots.filter((s) => {
-        if (s.fullDate && makeupHoliday.startDate && s.fullDate === makeupHoliday.startDate) return true;
+        if (s.fullDate && makeupHoliday.startDate && s.fullDate === makeupHoliday.startDate)
+          return true;
         return false;
       });
 
@@ -645,12 +785,17 @@ class AttendanceService {
    */
   async updateAttendance({ classId, date, records, accountId }) {
     const defaultDateStr = new Date().toISOString().slice(0, 10);
-    const targetDate = date ? new Date(`${date}T00:00:00.000Z`) : new Date(`${defaultDateStr}T00:00:00.000Z`);
+    const targetDate = date
+      ? new Date(`${date}T00:00:00.000Z`)
+      : new Date(`${defaultDateStr}T00:00:00.000Z`);
     const targetClass = await this._resolveClass(classId);
     if (!targetClass) {
       throw new NotFound('Lớp học không tồn tại hoặc mã định danh không hợp lệ');
     }
-    if (targetClass.school_year?.status === 'COMPLETED' || targetClass.school_year?.status === 'ENDED') {
+    if (
+      targetClass.school_year?.status === 'COMPLETED' ||
+      targetClass.school_year?.status === 'ENDED'
+    ) {
       throw new BadRequest('Năm học đã kết thúc. Không thể chỉnh sửa điểm danh.');
     }
     const cId = targetClass.class_id;
@@ -682,7 +827,11 @@ class AttendanceService {
         if (!student) continue;
         const sId = student.student_id;
         let status = 'PRESENT';
-        if (rec.status === 'EXCUSED_ABSENCE' || rec.status === 'ABSENT' || rec.status === 'ABSENT_EXCUSED') {
+        if (
+          rec.status === 'EXCUSED_ABSENCE' ||
+          rec.status === 'ABSENT' ||
+          rec.status === 'ABSENT_EXCUSED'
+        ) {
           status = 'EXCUSED_ABSENCE';
         } else if (rec.status === 'UNEXCUSED_ABSENCE' || rec.status === 'ABSENT_UNEXCUSED') {
           status = 'UNEXCUSED_ABSENCE';
@@ -690,17 +839,29 @@ class AttendanceService {
           status = 'PRESENT';
         }
 
-        const noteText = rec.notes !== undefined ? rec.notes : (rec.note !== undefined ? rec.note : (rec.reason !== undefined ? rec.reason : null));
-        const savedReason = noteText !== null && noteText !== undefined && String(noteText).trim() !== ''
-          ? String(noteText).trim()
-          : (status === 'EXCUSED_ABSENCE' ? 'Nghỉ có phép' : null);
+        const noteText =
+          rec.notes !== undefined
+            ? rec.notes
+            : rec.note !== undefined
+              ? rec.note
+              : rec.reason !== undefined
+                ? rec.reason
+                : null;
+        const savedReason =
+          noteText !== null && noteText !== undefined && String(noteText).trim() !== ''
+            ? String(noteText).trim()
+            : status === 'EXCUSED_ABSENCE'
+              ? 'Nghỉ có phép'
+              : null;
 
         const isPresent = status === 'PRESENT';
         let defaultCheckInTime = null;
         if (isPresent) {
           if (rec.checkInTime) {
             const parsed = new Date(rec.checkInTime);
-            defaultCheckInTime = !isNaN(parsed.getTime()) ? parsed : new Date(`${targetDateStr}T${rec.checkInTime}:00.000Z`);
+            defaultCheckInTime = !isNaN(parsed.getTime())
+              ? parsed
+              : new Date(`${targetDateStr}T${rec.checkInTime}:00.000Z`);
           } else if (targetDateStr === todayStr) {
             defaultCheckInTime = new Date();
           } else {
@@ -722,18 +883,20 @@ class AttendanceService {
             data: {
               status,
               notes: savedReason,
-              check_in_time: isPresent ? (existing.check_in_time || defaultCheckInTime) : null,
+              check_in_time: isPresent ? existing.check_in_time || defaultCheckInTime : null,
               check_in_by: existing?.check_in_by || staffId,
-              ...(isPresent ? {} : {
-                check_out_time: null,
-                check_out_by: null,
-                pickup_person_name: null,
-                pickup_relationship: null,
-                pickup_person_phone: null,
-                pickup_citizen_id: null,
-                pickup_photo_url: null,
-                pickup_note: null,
-              }),
+              ...(isPresent
+                ? {}
+                : {
+                    check_out_time: null,
+                    check_out_by: null,
+                    pickup_person_name: null,
+                    pickup_relationship: null,
+                    pickup_person_phone: null,
+                    pickup_citizen_id: null,
+                    pickup_photo_url: null,
+                    pickup_note: null,
+                  }),
               updated_at: new Date(),
             },
           });
@@ -769,7 +932,10 @@ class AttendanceService {
     if (!targetClass) {
       throw new NotFound('Lớp học không tồn tại hoặc mã định danh không hợp lệ');
     }
-    if (targetClass.school_year?.status === 'COMPLETED' || targetClass.school_year?.status === 'ENDED') {
+    if (
+      targetClass.school_year?.status === 'COMPLETED' ||
+      targetClass.school_year?.status === 'ENDED'
+    ) {
       throw new BadRequest('Năm học đã kết thúc. Không thể chỉnh sửa điểm danh.');
     }
     const cId = targetClass.class_id;
@@ -818,13 +984,16 @@ class AttendanceService {
     const targetDateStart = new Date(`${targetDateStr}T00:00:00.000Z`);
     const targetDateEnd = new Date(`${targetDateStr}T23:59:59.999Z`);
 
+    const isClassYearEnded =
+      targetClass.school_year?.status === 'COMPLETED' ||
+      targetClass.school_year?.status === 'ENDED';
+
     // 2. Fetch enrolled students with their parents and active pickup authorizations (active on targetDate)
     const rawEnrollments = await prisma.studentEnrollment.findMany({
       where: {
         class_id: targetClass.class_id,
         student: { deleted_at: null },
-        status: 'ENROLLED',
-        left_at: null,
+        status: { in: ['ENROLLED', 'COMPLETED', 'TRANSFERRED_CLASS'] },
       },
       include: {
         student: {
@@ -840,6 +1009,15 @@ class AttendanceService {
                 start_date: { lte: new Date(`${targetDateStr}T23:59:59.999Z`) },
                 end_date: { gte: new Date(`${targetDateStr}T00:00:00.000Z`) },
               },
+              include: {
+                approver: {
+                  select: {
+                    account_id: true,
+                    username: true,
+                    teacher: { select: { full_name: true } },
+                  },
+                },
+              },
               orderBy: { authorization_id: 'desc' },
             },
           },
@@ -848,60 +1026,63 @@ class AttendanceService {
       orderBy: { student: { student_code: 'asc' } },
     });
 
-    const existingAtts = await prisma.attendance.findMany({
-      where: {
-        class_id: targetClass.class_id,
-        date: { gte: targetDateStart, lte: targetDateEnd },
-        deleted_at: null,
-      },
-      select: { student_id: true },
-    });
-    const existingAttSet = new Set(existingAtts.map((a) => a.student_id.toString()));
-
     const enrollments = [];
     for (const enr of rawEnrollments) {
-      const sId = enr.student_id.toString();
-      if (existingAttSet.has(sId)) {
-        enrollments.push(enr);
-        continue;
-      }
-      if (enr.enrolled_at) {
-        if (new Date(enr.enrolled_at) <= targetDateEnd) {
+      if (isClassYearEnded) {
+        if (
+          enr.status !== 'TRANSFERRED_CLASS' ||
+          (enr.left_at && new Date(enr.left_at) > targetDateStart)
+        ) {
           enrollments.push(enr);
         }
         continue;
       }
-      const inOtherClass = await prisma.studentEnrollment.findFirst({
-        where: {
-          student_id: enr.student_id,
-          class_id: { not: targetClass.class_id },
-          enrolled_at: { lte: targetDateEnd },
-          OR: [
-            { left_at: null },
-            { left_at: { gt: targetDateStart } },
-          ],
-        },
-      });
-      if (!inOtherClass) {
-        enrollments.push(enr);
+      if (enr.status === 'TRANSFERRED_CLASS') {
+        const leftAt = enr.left_at ? new Date(enr.left_at) : null;
+        const enrolledAt = enr.enrolled_at ? new Date(enr.enrolled_at) : null;
+        if (leftAt && leftAt > targetDateStart && (!enrolledAt || enrolledAt <= targetDateEnd)) {
+          enrollments.push(enr);
+        }
+        continue;
       }
+      enrollments.push(enr);
     }
 
     const studentIds = enrollments.map((e) => e.student_id);
 
-    // 3. Fetch attendance records for this date
+    // Fetch all enrollments for these students to resolve old-class approvals
+    const allStudentEnrollments = await prisma.studentEnrollment.findMany({
+      where: { student_id: { in: studentIds } },
+      include: { class: { select: { class_id: true, name: true } } },
+    });
+    const studentEnrollMap = new Map();
+    allStudentEnrollments.forEach((se) => {
+      const k = se.student_id.toString();
+      if (!studentEnrollMap.has(k)) studentEnrollMap.set(k, []);
+      studentEnrollMap.get(k).push(se);
+    });
+
+    // 3. Fetch attendance records for this date (including old-class records for past dates)
     const attendanceRecords = await prisma.attendance.findMany({
       where: {
-        class_id: targetClass.class_id,
         student_id: { in: studentIds },
         date: targetDate,
         deleted_at: null,
+      },
+      include: {
+        class: { select: { class_id: true, name: true } },
+        check_in_staff: { select: { username: true, teacher: { select: { full_name: true } } } },
+        check_out_staff: { select: { username: true, teacher: { select: { full_name: true } } } },
       },
     });
 
     const attendanceMap = new Map();
     attendanceRecords.forEach((r) => {
-      attendanceMap.set(r.student_id.toString(), r);
+      const sid = r.student_id.toString();
+      const existing = attendanceMap.get(sid);
+      if (!existing || r.class_id === targetClass.class_id) {
+        attendanceMap.set(sid, r);
+      }
     });
 
     // 4. Map into rich student dismissal objects
@@ -912,7 +1093,8 @@ class AttendanceService {
 
       const attendanceStatus = att ? att.status : 'NOT_RECORDED';
       const isPresent = attendanceStatus === 'PRESENT';
-      const isAbsent = attendanceStatus === 'EXCUSED_ABSENCE' || attendanceStatus === 'UNEXCUSED_ABSENCE';
+      const isAbsent =
+        attendanceStatus === 'EXCUSED_ABSENCE' || attendanceStatus === 'UNEXCUSED_ABSENCE';
       const isAttendanceRecorded = Boolean(att);
 
       const isDismissed = Boolean(att && att.check_out_time);
@@ -938,20 +1120,38 @@ class AttendanceService {
           `https://api.dicebear.com/9.x/initials/svg?seed=${encodeURIComponent(p.full_name || 'PH')}`,
       }));
 
-      const availableAuthorizations = (s.pickup_authorizations || []).map((pa) => ({
-        id: pa.authorization_id.toString(),
-        name: pa.pickup_person_name,
-        relationship: pa.relationship,
-        phone: pa.pickup_person_phone,
-        citizenId: pa.pickup_citizen_id,
-        photoUrl:
-          pa.photo_url ||
-          `https://api.dicebear.com/9.x/initials/svg?seed=${encodeURIComponent(pa.pickup_person_name || 'UQ')}`,
-        note: pa.note,
-        startDate: pa.start_date.toISOString().slice(0, 10),
-        endDate: pa.end_date.toISOString().slice(0, 10),
-        createdAt: pa.created_at ? pa.created_at.toISOString() : null,
-      }));
+      const studentEnrs = studentEnrollMap.get(sId) || [];
+      const availableAuthorizations = (s.pickup_authorizations || []).map((pa) => {
+        const refTime = pa.approved_at || pa.created_at;
+        const matchedEnr = refTime
+          ? studentEnrs.find((se) => {
+              const enrDate = se.enrolled_at ? new Date(se.enrolled_at) : null;
+              const leftDate = se.left_at ? new Date(se.left_at) : null;
+              return (!enrDate || refTime >= enrDate) && (!leftDate || refTime < leftDate);
+            })
+          : null;
+        const approvedByClassName = matchedEnr?.class?.name || null;
+        const isInheritedFromOldClass = Boolean(
+          matchedEnr?.class?.class_id && matchedEnr.class.class_id !== targetClass.class_id,
+        );
+        return {
+          id: pa.authorization_id.toString(),
+          name: pa.pickup_person_name,
+          relationship: pa.relationship,
+          phone: pa.pickup_person_phone,
+          citizenId: pa.pickup_citizen_id,
+          photoUrl:
+            pa.photo_url ||
+            `https://api.dicebear.com/9.x/initials/svg?seed=${encodeURIComponent(pa.pickup_person_name || 'UQ')}`,
+          note: pa.note,
+          startDate: pa.start_date.toISOString().slice(0, 10),
+          endDate: pa.end_date.toISOString().slice(0, 10),
+          createdAt: pa.created_at ? pa.created_at.toISOString() : null,
+          approvedByName: pa.approver?.teacher?.full_name || pa.approver?.username || null,
+          approvedByClassName,
+          isInheritedFromOldClass,
+        };
+      });
 
       return {
         id: s.public_id || sId,
@@ -964,14 +1164,22 @@ class AttendanceService {
           attendanceStatus === 'PRESENT'
             ? 'Có mặt'
             : attendanceStatus === 'EXCUSED_ABSENCE'
-            ? 'Nghỉ có phép'
-            : attendanceStatus === 'UNEXCUSED_ABSENCE'
-            ? 'Nghỉ không phép'
-            : 'Chưa điểm danh',
+              ? 'Nghỉ có phép'
+              : attendanceStatus === 'UNEXCUSED_ABSENCE'
+                ? 'Nghỉ không phép'
+                : 'Chưa điểm danh',
         isPresent,
         isAbsent,
         isAttendanceRecorded,
         attendanceNote: att?.notes || null,
+        isFromOldClass: Boolean(att && att.class_id !== targetClass.class_id),
+        sourceClassName:
+          att && att.class_id !== targetClass.class_id ? att.class?.name || null : null,
+        readOnly: Boolean(att && att.class_id !== targetClass.class_id),
+        checkInByName:
+          att?.check_in_staff?.teacher?.full_name || att?.check_in_staff?.username || null,
+        checkOutByName:
+          att?.check_out_staff?.teacher?.full_name || att?.check_out_staff?.username || null,
         // Dismissal / Check-out status
         isDismissed,
         checkOutTime,
@@ -1070,14 +1278,21 @@ class AttendanceService {
       });
 
       if (!attendance) {
-        throw new BadRequest(`Học sinh ID ${sId} chưa được điểm danh ngày ${targetDateStr}. Cần điểm danh trước khi đón trẻ.`);
+        throw new BadRequest(
+          `Học sinh ID ${sId} chưa được điểm danh ngày ${targetDateStr}. Cần điểm danh trước khi đón trẻ.`,
+        );
       }
 
       if (attendance.status !== 'PRESENT') {
-        throw new BadRequest(`Học sinh ID ${sId} hôm nay vắng mặt (${attendance.status}). Không thể ghi nhận đón trẻ.`);
+        throw new BadRequest(
+          `Học sinh ID ${sId} hôm nay vắng mặt (${attendance.status}). Không thể ghi nhận đón trẻ.`,
+        );
       }
 
-      let checkOutDate = targetDateStr === new Date().toISOString().slice(0, 10) ? now : new Date(`${targetDateStr}T16:30:00.000Z`);
+      let checkOutDate =
+        targetDateStr === new Date().toISOString().slice(0, 10)
+          ? now
+          : new Date(`${targetDateStr}T16:30:00.000Z`);
       if (rec.checkOutTime) {
         const parsed = new Date(rec.checkOutTime);
         if (!isNaN(parsed.getTime())) {
@@ -1241,12 +1456,16 @@ class AttendanceService {
     const filterDateStr = date || new Date().toISOString().slice(0, 10);
     const filterDateStart = new Date(`${filterDateStr}T00:00:00.000Z`);
     const filterDateEnd = new Date(`${filterDateStr}T23:59:59.999Z`);
+    const targetClassObj = await this._resolveClass(targetClassId);
+    const isClassYearEnded =
+      targetClassObj?.school_year?.status === 'COMPLETED' ||
+      targetClassObj?.school_year?.status === 'ENDED';
     const rawEnrollments = await prisma.studentEnrollment.findMany({
       where: {
         class_id: targetClassId,
         student: { deleted_at: null },
-        status: 'ENROLLED',
-        left_at: null,
+        status: { in: ['ENROLLED', 'COMPLETED'] },
+        ...(isClassYearEnded ? {} : { left_at: null }),
       },
       select: { student_id: true, enrolled_at: true },
     });
@@ -1263,6 +1482,10 @@ class AttendanceService {
 
     const enrollments = [];
     for (const enr of rawEnrollments) {
+      if (isClassYearEnded) {
+        enrollments.push(enr);
+        continue;
+      }
       const sId = enr.student_id.toString();
       if (existingAttSet.has(sId)) {
         enrollments.push(enr);
@@ -1279,10 +1502,7 @@ class AttendanceService {
           student_id: enr.student_id,
           class_id: { not: targetClassId },
           enrolled_at: { lte: filterDateEnd },
-          OR: [
-            { left_at: null },
-            { left_at: { gt: filterDateStart } },
-          ],
+          OR: [{ left_at: null }, { left_at: { gt: filterDateStart } }],
         },
       });
       if (!inOtherClass) {
@@ -1291,14 +1511,27 @@ class AttendanceService {
     }
     const studentIds = enrollments.map((e) => e.student_id);
 
-    const whereClause = {
+    const schoolYear = targetClassObj?.school_year;
+    const schoolYearFilter =
+      schoolYear?.start_date && schoolYear?.end_date
+        ? {
+            AND: [
+              { end_date: { gte: schoolYear.start_date } },
+              { start_date: { lte: schoolYear.end_date } },
+            ],
+          }
+        : {};
+
+    const baseWhereClause = {
       student_id: { in: studentIds },
       deleted_at: null,
+      ...schoolYearFilter,
     };
 
-    if (status && status !== 'ALL') {
-      whereClause.status = status;
-    }
+    const whereClause = {
+      ...baseWhereClause,
+      ...(status && status !== 'ALL' ? { status } : {}),
+    };
 
     const auths = await prisma.pickupAuthorization.findMany({
       where: whereClause,
@@ -1330,23 +1563,33 @@ class AttendanceService {
           select: {
             account_id: true,
             username: true,
+            teacher: { select: { full_name: true } },
           },
         },
       },
-      orderBy: [
-        { created_at: 'desc' },
-      ],
+      orderBy: [{ created_at: 'desc' }],
+    });
+
+    const allEnrsForAuth = await prisma.studentEnrollment.findMany({
+      where: { student_id: { in: studentIds } },
+      include: { class: { select: { class_id: true, name: true } } },
+    });
+    const authEnrMap = new Map();
+    allEnrsForAuth.forEach((se) => {
+      const k = se.student_id.toString();
+      if (!authEnrMap.has(k)) authEnrMap.set(k, []);
+      authEnrMap.get(k).push(se);
     });
 
     const [pendingCount, approvedCount, rejectedCount] = await Promise.all([
       prisma.pickupAuthorization.count({
-        where: { student_id: { in: studentIds }, status: 'PENDING', deleted_at: null },
+        where: { ...baseWhereClause, status: 'PENDING' },
       }),
       prisma.pickupAuthorization.count({
-        where: { student_id: { in: studentIds }, status: 'APPROVED', deleted_at: null },
+        where: { ...baseWhereClause, status: 'APPROVED' },
       }),
       prisma.pickupAuthorization.count({
-        where: { student_id: { in: studentIds }, status: 'REJECTED', deleted_at: null },
+        where: { ...baseWhereClause, status: 'REJECTED' },
       }),
     ]);
 
@@ -1358,7 +1601,7 @@ class AttendanceService {
       const isDateActive = a.start_date <= targetDate && a.end_date >= targetDate;
       const isParentLocked = Boolean(
         (a.authorizer && (!a.authorizer.is_active || a.authorizer.deleted_at !== null)) ||
-        (s?.account && (!s.account.is_active || s.account.deleted_at !== null))
+        (s?.account && (!s.account.is_active || s.account.deleted_at !== null)),
       );
 
       return {
@@ -1386,10 +1629,32 @@ class AttendanceService {
           username: a.authorizer?.username || null,
           phone: a.authorizer?.phone || null,
         },
-        approver: a.approver ? {
-          id: a.approver?.account_id?.toString() || null,
-          username: a.approver?.username || null,
-        } : null,
+        approver: a.approver
+          ? {
+              id: a.approver?.account_id?.toString() || null,
+              username: a.approver?.username || null,
+              fullName: a.approver?.teacher?.full_name || a.approver?.username || null,
+            }
+          : null,
+        ...(() => {
+          const refTime = a.approved_at || a.created_at;
+          const enrs = authEnrMap.get(s.student_id.toString()) || [];
+          const matched = refTime
+            ? enrs.find((se) => {
+                const enrDate = se.enrolled_at ? new Date(se.enrolled_at) : null;
+                const leftDate = se.left_at ? new Date(se.left_at) : null;
+                return (!enrDate || refTime >= enrDate) && (!leftDate || refTime < leftDate);
+              })
+            : null;
+          const approvedByClassName = matched?.class?.name || null;
+          const isInheritedFromOldClass = Boolean(
+            matched?.class?.class_id && matched.class.class_id !== targetClassId,
+          );
+          return {
+            approvedByClassName,
+            isInheritedFromOldClass,
+          };
+        })(),
         approvedAt: a.approved_at ? a.approved_at.toISOString() : null,
         rejectedReason: a.rejected_reason,
         createdAt: a.created_at.toISOString(),
@@ -1437,7 +1702,7 @@ class AttendanceService {
           staffId = BigInt(accountId);
         }
       } catch (e) {
-        console.warn('Could not parse staff accountId:', e);
+        logger.warn({ err: e }, 'Could not parse staff accountId');
       }
     }
 
@@ -1509,7 +1774,7 @@ class AttendanceService {
           staffId = BigInt(str);
         }
       } catch (e) {
-        console.warn('Could not parse staff accountId:', e);
+        logger.warn({ err: e }, 'Could not parse staff accountId');
       }
     }
     if (!staffId) {
@@ -1520,7 +1785,9 @@ class AttendanceService {
       staffId = anyStaff?.account_id || null;
     }
 
-    const isUuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(String(authId).trim());
+    const isUuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(
+      String(authId).trim(),
+    );
     const where = isUuid
       ? { public_id: String(authId).trim() }
       : { authorization_id: BigInt(authId) };
@@ -1540,12 +1807,16 @@ class AttendanceService {
 
     // Rule: Do not allow approving requests sent from locked parent account
     const isAuthorizerLocked =
-      existingAuth.authorizer && (!existingAuth.authorizer.is_active || existingAuth.authorizer.deleted_at !== null);
+      existingAuth.authorizer &&
+      (!existingAuth.authorizer.is_active || existingAuth.authorizer.deleted_at !== null);
     const isStudentParentLocked =
-      existingAuth.student?.account && (!existingAuth.student.account.is_active || existingAuth.student.account.deleted_at !== null);
+      existingAuth.student?.account &&
+      (!existingAuth.student.account.is_active || existingAuth.student.account.deleted_at !== null);
 
     if (isAuthorizerLocked || isStudentParentLocked) {
-      throw new BadRequest('Tài khoản phụ huynh đã bị khóa, không thể phê duyệt yêu cầu ủy quyền đưa đón.');
+      throw new BadRequest(
+        'Tài khoản phụ huynh đã bị khóa, không thể phê duyệt yêu cầu ủy quyền đưa đón.',
+      );
     }
 
     // Rule: Total guardians + approved pickup authorizers per day <= 4
@@ -1617,7 +1888,7 @@ class AttendanceService {
           staffId = BigInt(str);
         }
       } catch (e) {
-        console.warn('Could not parse staff accountId:', e);
+        logger.warn({ err: e }, 'Could not parse staff accountId');
       }
     }
     if (!staffId) {
@@ -1628,7 +1899,9 @@ class AttendanceService {
       staffId = anyStaff?.account_id || null;
     }
 
-    const isUuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(String(authId).trim());
+    const isUuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(
+      String(authId).trim(),
+    );
     const where = isUuid
       ? { public_id: String(authId).trim() }
       : { authorization_id: BigInt(authId) };
@@ -1710,15 +1983,10 @@ class AttendanceService {
   /**
    * Helper: Vẽ bảng điểm danh chi tiết của một tháng lên worksheet
    */
-  _renderAttendanceMonthSheet(worksheet, {
-    targetClass,
-    targetMonth,
-    targetYear,
-    enrollments,
-    attendances,
-    holidays,
-    now,
-  }) {
+  _renderAttendanceMonthSheet(
+    worksheet,
+    { targetClass, targetMonth, targetYear, enrollments, attendances, holidays, now },
+  ) {
     const endOfMonth = new Date(Date.UTC(targetYear, targetMonth, 0, 23, 59, 59, 999));
     const daysInMonth = endOfMonth.getUTCDate();
 
@@ -1814,7 +2082,7 @@ class AttendanceService {
       for (let d = 1; d <= daysInMonth; d++) {
         const curDate = new Date(Date.UTC(targetYear, targetMonth - 1, d));
         const dayOfWeek = curDate.getUTCDay();
-        const isWeekend = (dayOfWeek === 0 || dayOfWeek === 6);
+        const isWeekend = dayOfWeek === 0 || dayOfWeek === 6;
         const isHol = isHolidayDay(d);
 
         const status = attMap.get(`${sId}_${d}`);
@@ -1842,7 +2110,10 @@ class AttendanceService {
       classTotalExcused += studentExcused;
       classTotalUnexcused += studentUnexcused;
 
-      const rate = studentSchoolDays > 0 ? ((studentPresent / studentSchoolDays) * 100).toFixed(1) + '%' : '100%';
+      const rate =
+        studentSchoolDays > 0
+          ? ((studentPresent / studentSchoolDays) * 100).toFixed(1) + '%'
+          : '100%';
 
       studentStats.set(sId, {
         present: studentPresent,
@@ -1877,7 +2148,10 @@ class AttendanceService {
       totalRowValues.push('');
     }
     const totalSchoolDaysAll = classTotalPresent + classTotalExcused + classTotalUnexcused;
-    const avgRate = totalSchoolDaysAll > 0 ? ((classTotalPresent / totalSchoolDaysAll) * 100).toFixed(1) + '%' : '100%';
+    const avgRate =
+      totalSchoolDaysAll > 0
+        ? ((classTotalPresent / totalSchoolDaysAll) * 100).toFixed(1) + '%'
+        : '100%';
     totalRowValues.push(classTotalPresent, classTotalExcused, classTotalUnexcused, avgRate);
 
     const summaryRow = worksheet.addRow(totalRowValues);
@@ -1930,13 +2204,10 @@ class AttendanceService {
   /**
    * Helper: Vẽ trang tổng kết chuyên cần cả năm học
    */
-  _renderAttendanceFullYearSummary(worksheet, {
-    targetClass,
-    enrollments,
-    monthsList,
-    monthlyResults,
-    now,
-  }) {
+  _renderAttendanceFullYearSummary(
+    worksheet,
+    { targetClass, enrollments, monthsList, monthlyResults, now },
+  ) {
     const totalCols = 3 + monthsList.length + 4;
     const title = `BẢNG TỔNG HỢP CHUYÊN CẦN NĂM HỌC ${targetClass.school_year?.name || '2026-2027'}`;
     const subtitle = `Lớp: ${targetClass.name.toUpperCase()} | Sĩ số: ${enrollments.length} học sinh | Tổng số tháng: ${monthsList.length} tháng | Ngày xuất: ${formatDateDMY(now)}`;
@@ -1947,7 +2218,12 @@ class AttendanceService {
     monthsList.forEach((m) => {
       headerValues.push(m.label);
     });
-    headerValues.push('Tổng ngày đi học', 'Nghỉ có phép (CP)', 'Nghỉ K.phép (KP)', 'Chuyên cần (%)');
+    headerValues.push(
+      'Tổng ngày đi học',
+      'Nghỉ có phép (CP)',
+      'Nghỉ K.phép (KP)',
+      'Chuyên cần (%)',
+    );
 
     const headerRow = worksheet.addRow(headerValues);
     applyHeaderStyles(headerRow);
@@ -1990,9 +2266,10 @@ class AttendanceService {
       classYearUnexcused += totalStudentUnexcused;
       classYearDays += totalStudentDays;
 
-      const rate = totalStudentDays > 0
-        ? ((totalStudentPresent / totalStudentDays) * 100).toFixed(1) + '%'
-        : '100%';
+      const rate =
+        totalStudentDays > 0
+          ? ((totalStudentPresent / totalStudentDays) * 100).toFixed(1) + '%'
+          : '100%';
 
       rowValues.push(totalStudentPresent, totalStudentExcused, totalStudentUnexcused, rate);
       const studentRow = worksheet.addRow(rowValues);
@@ -2014,9 +2291,10 @@ class AttendanceService {
     });
 
     const totalClassYearDaysAll = classYearPresent + classYearExcused + classYearUnexcused;
-    const avgYearRate = totalClassYearDaysAll > 0
-      ? ((classYearPresent / totalClassYearDaysAll) * 100).toFixed(1) + '%'
-      : '100%';
+    const avgYearRate =
+      totalClassYearDaysAll > 0
+        ? ((classYearPresent / totalClassYearDaysAll) * 100).toFixed(1) + '%'
+        : '100%';
 
     totalRowValues.push(classYearPresent, classYearExcused, classYearUnexcused, avgYearRate);
 
@@ -2083,7 +2361,7 @@ class AttendanceService {
 
     if (!isFullYearExport) {
       // Xuất 1 tháng đơn lẻ (backward compatibility)
-      const targetMonth = month ? parseInt(month, 10) : (now.getMonth() + 1);
+      const targetMonth = month ? parseInt(month, 10) : now.getMonth() + 1;
       const targetYear = year ? parseInt(year, 10) : now.getFullYear();
 
       const startOfMonth = new Date(Date.UTC(targetYear, targetMonth - 1, 1, 0, 0, 0, 0));
@@ -2178,7 +2456,13 @@ class AttendanceService {
 
       const monthSheet = workbook.addWorksheet(mItem.label, {
         views: [{ showGridLines: true }],
-        pageSetup: { paperSize: 9, orientation: 'landscape', fitToPage: true, fitToWidth: 1, fitToHeight: 0 },
+        pageSetup: {
+          paperSize: 9,
+          orientation: 'landscape',
+          fitToPage: true,
+          fitToWidth: 1,
+          fitToHeight: 0,
+        },
       });
 
       const mRes = this._renderAttendanceMonthSheet(monthSheet, {
@@ -2209,7 +2493,16 @@ class AttendanceService {
    * UC 66: Class Attendance Statistics (Thống kê điểm danh theo lớp)
    * Displays attendance totals and rates for a selected class and period (week, month, semester, or custom range).
    */
-  async getClassAttendanceStats({ classId, period = 'month', date, startDate, endDate, month, year, semester }) {
+  async getClassAttendanceStats({
+    classId,
+    period = 'month',
+    date,
+    startDate,
+    endDate,
+    month,
+    year,
+    semester,
+  }) {
     const targetClass = await this._resolveClass(classId);
     if (!targetClass) {
       throw new NotFound('Lớp học không tồn tại hoặc mã định danh không hợp lệ');
@@ -2239,12 +2532,15 @@ class AttendanceService {
       rangeStart = yearStart ? new Date(yearStart) : new Date(Date.UTC(now.getFullYear(), 8, 1));
       rangeEnd = yearEnd ? new Date(yearEnd) : now;
     } else if (period === 'semester') {
-      const sem1Start = targetClass.school_year?.semester1_start_date || targetClass.school_year?.start_date;
+      const sem1Start =
+        targetClass.school_year?.semester1_start_date || targetClass.school_year?.start_date;
       const sem1End = targetClass.school_year?.semester1_end_date;
       const sem2Start = targetClass.school_year?.semester2_start_date;
-      const sem2End = targetClass.school_year?.semester2_end_date || targetClass.school_year?.end_date;
+      const sem2End =
+        targetClass.school_year?.semester2_end_date || targetClass.school_year?.end_date;
 
-      const isSem2 = String(semester) === '2' || (date && sem2Start && new Date(date) >= new Date(sem2Start));
+      const isSem2 =
+        String(semester) === '2' || (date && sem2Start && new Date(date) >= new Date(sem2Start));
       if (isSem2 && sem2Start) {
         rangeStart = new Date(sem2Start);
         rangeEnd = sem2End ? new Date(sem2End) : now;
@@ -2257,8 +2553,16 @@ class AttendanceService {
       }
     } else {
       // Default: Month
-      const targetMonth = month ? parseInt(month, 10) : (date ? new Date(date).getMonth() + 1 : now.getMonth() + 1);
-      const targetYear = year ? parseInt(year, 10) : (date ? new Date(date).getFullYear() : now.getFullYear());
+      const targetMonth = month
+        ? parseInt(month, 10)
+        : date
+          ? new Date(date).getMonth() + 1
+          : now.getMonth() + 1;
+      const targetYear = year
+        ? parseInt(year, 10)
+        : date
+          ? new Date(date).getFullYear()
+          : now.getFullYear();
       rangeStart = new Date(Date.UTC(targetYear, targetMonth - 1, 1, 0, 0, 0, 0));
       rangeEnd = new Date(Date.UTC(targetYear, targetMonth, 0, 23, 59, 59, 999));
     }
@@ -2356,7 +2660,8 @@ class AttendanceService {
 
     const totalLoggedDays = dailyMap.size;
     const totalRecordedSlots = presentCount + excusedCount + unexcusedCount;
-    const presentRate = totalRecordedSlots > 0 ? Math.round((presentCount / totalRecordedSlots) * 100) : 100;
+    const presentRate =
+      totalRecordedSlots > 0 ? Math.round((presentCount / totalRecordedSlots) * 100) : 100;
 
     const dailyTrend = Array.from(dailyMap.values()).map((d) => {
       const dt = new Date(`${d.date}T00:00:00.000Z`);
