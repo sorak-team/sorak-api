@@ -179,7 +179,16 @@ class PlanningController {
   async saveTargetAllocation(req, res, next) {
     try {
       const { classId } = req.params;
-      const { themeId, themeCode, branchId, goalIds, contentIds, goalContentMap } = req.body;
+      const {
+        themeId,
+        themeCode,
+        branchId,
+        goalIds,
+        contentIds,
+        addedContentIds,
+        removedContentIds,
+        goalContentMap,
+      } = req.body;
       const data = await planningService.saveTargetAllocation({
         classId,
         themeId,
@@ -187,6 +196,8 @@ class PlanningController {
         branchId,
         goalIds,
         contentIds,
+        addedContentIds,
+        removedContentIds,
         goalContentMap,
         user: req.user,
       });

@@ -3,6 +3,7 @@ import { BadRequest, NotFound, Forbidden } from '../utils/http-error.js';
 import logger from '../utils/logger.js';
 import { cleanGoalTitle } from '../utils/goal-sanitizer.js';
 import { resolveClass as resolveClassHelper } from '../utils/class-resolver.helper.js';
+import { assertOptimisticConcurrency } from '../utils/concurrency.js';
 import { notificationService } from './notification.service.js';
 
 const DAY_MAP_TO_ENUM = {
@@ -670,6 +671,11 @@ class PlanningService {
       if (orConditions.length > 0) {
         existingActivity = await prisma.educationalActivity.findFirst({
           where: { OR: orConditions, deleted_at: null },
+          include: {
+            updater: {
+              select: { username: true, teacher: { select: { full_name: true } } },
+            },
+          },
         });
       }
     }
@@ -718,6 +724,16 @@ class PlanningService {
       ) {
         throw new Forbidden('Bạn không có quyền chỉnh sửa hoạt động giáo dục của lớp khác.');
       }
+
+      assertOptimisticConcurrency({
+        clientUpdatedAt: activity.updatedAt || activity.updated_at,
+        serverUpdatedAt: existingActivity.updated_at,
+        resourceLabel: 'Hoạt động giáo dục',
+        updaterName:
+          existingActivity.updater?.teacher?.full_name ||
+          existingActivity.updater?.username ||
+          null,
+      });
 
       // Kiểm tra xem hoạt động giáo dục này đã được gán vào Thời khóa biểu (kế hoạch tuần) hay chưa
       const scheduledCount = await prisma.subThemeActivity.count({
@@ -1196,6 +1212,8 @@ class PlanningService {
         activityUpdaterName: actUpdaterName,
         creatorName: slotCreatorName,
         updaterName: slotUpdaterName,
+        updatedAt: rec.updated_at ? rec.updated_at.toISOString() : null,
+        activityUpdatedAt: act?.updated_at ? act.updated_at.toISOString() : null,
         criteria: act
           ? {
               domain: goal?.domain || '',
@@ -2029,6 +2047,23 @@ class PlanningService {
     const staffAccountId = await this.resolveStaffAccountId(accountId);
 
     if (slot.id && !isNaN(Number(slot.id))) {
+      const existingSlot = await prisma.subThemeActivity.findUnique({
+        where: { id: BigInt(slot.id) },
+        include: {
+          updater: { select: { username: true, teacher: { select: { full_name: true } } } },
+        },
+      });
+      if (!existingSlot) {
+        throw new NotFound('Không tìm thấy hoạt động trên lịch tuần.');
+      }
+      assertOptimisticConcurrency({
+        clientUpdatedAt: slot.updatedAt || slot.updated_at,
+        serverUpdatedAt: existingSlot.updated_at,
+        resourceLabel: 'Ô lịch tuần',
+        updaterName:
+          existingSlot.updater?.teacher?.full_name || existingSlot.updater?.username || null,
+      });
+
       const times = SLOT_TIMES[slot.routineSlot] || {
         start: slot.startTime || '08:30',
         end: slot.endTime || '09:15',
@@ -2194,6 +2229,7 @@ class PlanningService {
         slotUpdaterName: updated.updater?.teacher?.full_name || updated.updater?.username || null,
         creatorName: updated.creator?.teacher?.full_name || updated.creator?.username || null,
         updaterName: updated.updater?.teacher?.full_name || updated.updater?.username || null,
+        updatedAt: updated.updated_at ? updated.updated_at.toISOString() : null,
       };
     }
 
@@ -2974,7 +3010,17 @@ class PlanningService {
     };
   }
 
-  async saveTargetAllocation({ classId, themeId, themeCode, branchId, goalIds, contentIds, user }) {
+  async saveTargetAllocation({
+    classId,
+    themeId,
+    themeCode,
+    branchId,
+    goalIds,
+    contentIds,
+    addedContentIds,
+    removedContentIds,
+    user,
+  }) {
     const targetClass = await this.resolveClass(classId);
     if (!targetClass) throw new NotFound('Không tìm thấy lớp học');
 
@@ -3108,26 +3154,73 @@ class PlanningService {
       }
     }
 
-    // Atomically persist to PostgreSQL (class_theme_contents)
-    await prisma.$transaction(async (tx) => {
-      await tx.classThemeContent.deleteMany({
-        where: {
-          class_id: targetClass.class_id,
-          theme_id: resolvedThemeId,
-        },
-      });
+    const hasDiffMode = Array.isArray(addedContentIds) || Array.isArray(removedContentIds);
 
-      if (validContentIds.length > 0) {
-        await tx.classThemeContent.createMany({
-          data: validContentIds.map((cId) => ({
+    const resolveContentIdList = async (rawList) => {
+      if (!Array.isArray(rawList) || rawList.length === 0) return [];
+      const rawCIds = rawList.map((id) => String(id).trim()).filter(Boolean);
+      const numCIds = rawCIds.filter((id) => /^\d+$/.test(id)).map((id) => BigInt(id));
+      const uuidCIds = rawCIds.filter((id) => isUuid(id));
+      const orConds = [];
+      if (numCIds.length > 0) orConds.push({ content_id: { in: numCIds } });
+      if (uuidCIds.length > 0) orConds.push({ public_id: { in: uuidCIds } });
+      if (orConds.length === 0) return [];
+      const matched = await prisma.educationalContent.findMany({
+        where: { OR: orConds, deleted_at: null },
+        select: { content_id: true },
+      });
+      return matched.map((c) => c.content_id);
+    };
+
+    // Atomically persist to PostgreSQL (class_theme_contents)
+    if (hasDiffMode) {
+      const [toAddIds, toRemoveIds] = await Promise.all([
+        resolveContentIdList(addedContentIds),
+        resolveContentIdList(removedContentIds),
+      ]);
+
+      await prisma.$transaction(async (tx) => {
+        if (toRemoveIds.length > 0) {
+          await tx.classThemeContent.deleteMany({
+            where: {
+              class_id: targetClass.class_id,
+              theme_id: resolvedThemeId,
+              content_id: { in: toRemoveIds },
+            },
+          });
+        }
+        if (toAddIds.length > 0) {
+          await tx.classThemeContent.createMany({
+            data: toAddIds.map((cId) => ({
+              class_id: targetClass.class_id,
+              theme_id: resolvedThemeId,
+              content_id: cId,
+            })),
+            skipDuplicates: true,
+          });
+        }
+      });
+    } else {
+      await prisma.$transaction(async (tx) => {
+        await tx.classThemeContent.deleteMany({
+          where: {
             class_id: targetClass.class_id,
             theme_id: resolvedThemeId,
-            content_id: cId,
-          })),
-          skipDuplicates: true,
+          },
         });
-      }
-    });
+
+        if (validContentIds.length > 0) {
+          await tx.classThemeContent.createMany({
+            data: validContentIds.map((cId) => ({
+              class_id: targetClass.class_id,
+              theme_id: resolvedThemeId,
+              content_id: cId,
+            })),
+            skipDuplicates: true,
+          });
+        }
+      });
+    }
 
     const themeRecord = await prisma.curriculumTheme.findUnique({
       where: { theme_id: resolvedThemeId },
