@@ -18,11 +18,12 @@ export const updateThemeSetStatus = async (req, res) => {
 };
 
 export const updateThemeSetDetail = async (req, res) => {
-  const { year, ageGroup, themes, theme, note } = req.body;
+  const { year, ageGroup, themes, knownThemeIds, theme, note } = req.body;
   const result = await curriculumService.updateThemeSetDetail({
     year,
     ageGroup,
     themes,
+    knownThemeIds,
     theme,
     note,
   });
@@ -53,8 +54,14 @@ export const getSingleGoalDetail = async (req, res) => {
 };
 
 export const updateGoalContents = async (req, res) => {
-  const { year, ageGroup, goalId, contents } = req.body;
-  const result = await curriculumService.updateGoalContents({ year, ageGroup, goalId, contents });
+  const { year, ageGroup, goalId, contents, updatedAt } = req.body;
+  const result = await curriculumService.updateGoalContents({
+    year,
+    ageGroup,
+    goalId,
+    contents,
+    updatedAt,
+  });
   res.success(result);
 };
 
@@ -65,14 +72,14 @@ export const createGoal = async (req, res) => {
 };
 
 export const updateGoal = async (req, res) => {
-  const { year, ageGroup, goalId, data } = req.body;
-  const result = await curriculumService.updateGoal({ year, ageGroup, goalId, data });
+  const { year, ageGroup, goalId, data, updatedAt } = req.body;
+  const result = await curriculumService.updateGoal({ year, ageGroup, goalId, data, updatedAt });
   res.success(result);
 };
 
 export const deleteGoal = async (req, res) => {
-  const { year, ageGroup, goalId } = req.body;
-  const result = await curriculumService.deleteGoal({ year, ageGroup, goalId });
+  const { year, ageGroup, goalId, updatedAt } = req.body;
+  const result = await curriculumService.deleteGoal({ year, ageGroup, goalId, updatedAt });
   res.success(result);
 };
 
