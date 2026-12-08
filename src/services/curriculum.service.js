@@ -1,5 +1,6 @@
 import prisma from '../config/prisma.js';
 import { BadRequest, NotFound } from '../utils/http-error.js';
+import { assertOptimisticConcurrency } from '../utils/concurrency.js';
 import logger from '../utils/logger.js';
 import { notificationService } from './notification.service.js';
 import { cleanGoalTitle, normalizeGoalCode } from '../utils/goal-sanitizer.js';
@@ -296,6 +297,7 @@ class CurriculumService {
         status: t.status,
         note: t.description || '',
         description: t.description || '',
+        updatedAt: t.updated_at ? t.updated_at.toISOString() : null,
         subThemes: t.sub_themes.map((st) => ({
           id: st.public_id || st.sub_theme_id.toString(),
           name: st.name,
@@ -639,6 +641,7 @@ class CurriculumService {
     year = '2026–2027',
     ageGroup = 'nhatre',
     themes = [],
+    knownThemeIds,
     theme,
     note,
   }) {
@@ -936,7 +939,17 @@ class CurriculumService {
         })
         .filter(Boolean);
 
-      const toDeleteThemeIds = existingThemeIds.filter((id) => !keptThemeIds.includes(id));
+      const toDeleteThemeIds = Array.isArray(knownThemeIds)
+        ? existingThemeIds.filter((id) => {
+            const dbItem = dbThemes.find((d) => d.theme_id === id);
+            const wasKnownByClient = knownThemeIds.some(
+              (kid) =>
+                String(kid) === id.toString() ||
+                (dbItem?.public_id && String(kid) === dbItem.public_id),
+            );
+            return wasKnownByClient && !keptThemeIds.includes(id);
+          })
+        : existingThemeIds.filter((id) => !keptThemeIds.includes(id));
       if (toDeleteThemeIds.length > 0) {
         await tx.subTheme.deleteMany({
           where: { theme_id: { in: toDeleteThemeIds } },
@@ -979,6 +992,14 @@ class CurriculumService {
         };
 
         if (themeIdBigInt && existingThemeIds.includes(themeIdBigInt)) {
+          const matchedDbTheme = dbThemes.find((d) => d.theme_id === themeIdBigInt);
+          if (matchedDbTheme) {
+            assertOptimisticConcurrency({
+              clientUpdatedAt: t.updatedAt || t.updated_at,
+              serverUpdatedAt: matchedDbTheme.updated_at,
+              resourceLabel: `Chủ đề "${matchedDbTheme.name}"`,
+            });
+          }
           savedTheme = await tx.curriculumTheme.update({
             where: { theme_id: themeIdBigInt },
             data: themeData,
@@ -1270,6 +1291,7 @@ class CurriculumService {
           domain: g.domain,
           domainLabel: target.domainLabel,
           type: 'Mục tiêu học tập',
+          updatedAt: g.updated_at ? g.updated_at.toISOString() : null,
           contentsCount: g.contents.length,
           contents: (g.contents || []).map((c) => ({
             id: c.public_id || c.content_id.toString(),
@@ -1539,6 +1561,7 @@ class CurriculumService {
         title: cleanGoalTitle(dbGoal.goal_code, dbGoal.title, ageGroupInfo.dbKey),
         domain: dbGoal.domain,
         domainLabel: domainLabels[dbGoal.domain] || 'Phát triển thể chất',
+        updatedAt: dbGoal.updated_at ? dbGoal.updated_at.toISOString() : null,
         contentsCount: contents.length,
       },
       allGoals,
@@ -1549,7 +1572,13 @@ class CurriculumService {
   /**
    * Update educational contents of a specific goal in PostgreSQL
    */
-  async updateGoalContents({ year = '2026–2027', ageGroup = 'nhatre', goalId, contents = [] }) {
+  async updateGoalContents({
+    year = '2026–2027',
+    ageGroup = 'nhatre',
+    goalId,
+    contents = [],
+    updatedAt,
+  }) {
     if (!goalId) {
       throw new BadRequest('Mã mục tiêu giáo dục không hợp lệ.');
     }
@@ -1566,6 +1595,12 @@ class CurriculumService {
     if (!targetGoal) {
       throw new NotFound('Không tìm thấy mục tiêu giáo dục.');
     }
+
+    assertOptimisticConcurrency({
+      clientUpdatedAt: updatedAt,
+      serverUpdatedAt: targetGoal.updated_at,
+      resourceLabel: `Mục tiêu "${targetGoal.title}"`,
+    });
 
     const schoolYear = targetGoal.school_year_id
       ? await prisma.schoolYear.findUnique({ where: { school_year_id: targetGoal.school_year_id } })
@@ -1691,12 +1726,14 @@ class CurriculumService {
       orderBy: { content_id: 'asc' },
     });
 
-    if (updated.length === 0 && targetGoal.is_approved) {
-      await prisma.educationalGoal.update({
-        where: { goal_id: gId },
-        data: { is_approved: false, updated_at: new Date() },
-      });
-    }
+    const updatedGoalRecord = await prisma.educationalGoal.update({
+      where: { goal_id: gId },
+      data: {
+        ...(updated.length === 0 && targetGoal.is_approved ? { is_approved: false } : {}),
+        updated_at: new Date(),
+      },
+      select: { updated_at: true },
+    });
 
     return {
       success: true,
@@ -1706,6 +1743,7 @@ class CurriculumService {
         title: c.title,
       })),
       updatedAt: new Date().toLocaleDateString('vi-VN'),
+      goalUpdatedAt: updatedGoalRecord.updated_at.toISOString(),
     };
   }
 
@@ -1797,7 +1835,7 @@ class CurriculumService {
   /**
    * Update educational goal item in PostgreSQL
    */
-  async updateGoal({ year = '2026–2027', ageGroup = 'nhatre', goalId, data = {} }) {
+  async updateGoal({ year = '2026–2027', ageGroup = 'nhatre', goalId, data = {}, updatedAt }) {
     const ageGroupInfo = AGE_GROUPS.find((g) => g.key === ageGroup) || AGE_GROUPS[0];
     let targetGoal = null;
     const strGoal = String(goalId || '').trim();
@@ -1841,6 +1879,12 @@ class CurriculumService {
         throw new BadRequest('Năm học đã kết thúc. Không thể chỉnh sửa mục tiêu giáo dục.');
       }
 
+      assertOptimisticConcurrency({
+        clientUpdatedAt: updatedAt || data.updatedAt || data.updated_at,
+        serverUpdatedAt: targetGoal.updated_at,
+        resourceLabel: `Mục tiêu "${targetGoal.title}"`,
+      });
+
       const updateData = { updated_at: new Date() };
       if (data.title !== undefined) {
         const goalTitle = (data.title || '').trim();
@@ -1870,10 +1914,19 @@ class CurriculumService {
         updateData.indicator_code = data.indicatorCode?.trim() || null;
       if (data.domain) updateData.domain = data.domain;
 
-      await prisma.educationalGoal.update({
+      const savedGoal = await prisma.educationalGoal.update({
         where: { goal_id: targetGoal.goal_id },
         data: updateData,
       });
+
+      return {
+        success: true,
+        goal: {
+          id: goalId,
+          ...data,
+          updatedAt: savedGoal.updated_at.toISOString(),
+        },
+      };
     }
 
     return { success: true, goal: { id: goalId, ...data } };
@@ -1882,7 +1935,7 @@ class CurriculumService {
   /**
    * Delete educational goal item from PostgreSQL
    */
-  async deleteGoal({ year = '2026–2027', ageGroup = 'nhatre', goalId }) {
+  async deleteGoal({ year = '2026–2027', ageGroup = 'nhatre', goalId, updatedAt }) {
     const ageGroupInfo = AGE_GROUPS.find((g) => g.key === ageGroup) || AGE_GROUPS[0];
     let targetGoal = null;
     const strGoal = String(goalId || '').trim();
@@ -1925,6 +1978,12 @@ class CurriculumService {
       if (schoolYear?.status === 'COMPLETED' || schoolYear?.status === 'ENDED') {
         throw new BadRequest('Năm học đã kết thúc. Không thể xóa mục tiêu giáo dục.');
       }
+
+      assertOptimisticConcurrency({
+        clientUpdatedAt: updatedAt,
+        serverUpdatedAt: targetGoal.updated_at,
+        resourceLabel: `Mục tiêu "${targetGoal.title}"`,
+      });
 
       await prisma.educationalGoal.update({
         where: { goal_id: targetGoal.goal_id },
